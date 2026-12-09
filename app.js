@@ -1,0 +1,318 @@
+'use strict';
+/* 화면: 오늘 / 일기(준비중) / 루틴 / 설정 / 체크(#check) */
+const S = { date: todayStr(), seg: 'routines' };
+const cleanups = [];
+const TABS = [['today', '☀️', '오늘'], ['journal', '📖', '일기'], ['routine', '✅', '루틴'], ['settings', '⚙️', '설정']];
+const $app = () => document.getElementById('app');
+let view = 'today', pendingRender = false;
+
+function route() {
+  const hs = location.hash.replace('#', '');
+  view = ['today', 'journal', 'routine', 'settings', 'check'].includes(hs) ? hs : 'today';
+  window.scrollTo(0, 0); render();
+}
+function render() {
+  pendingRender = false;
+  cleanups.splice(0).forEach(f => { try { f(); } catch (e) { } });
+  const y = window.scrollY, app = $app();
+  app.replaceChildren();
+  const v = { today: viewToday, journal: viewJournal, routine: viewRoutine, settings: viewSettings, check: viewCheck }[view];
+  app.append(...[].concat(v()), h('div', { class: 'build', id: 'build' }, '하루기록 ' + BUILD));
+  renderTabs();
+  window.scrollTo(0, y);
+}
+function renderTabs() {
+  const t = document.getElementById('tabs');
+  t.replaceChildren(...TABS.map(([k, e, l]) => h('button', { 'aria-current': (view === k || (view === 'check' && k === 'today')) ? 'page' : null, onclick: () => { location.hash = '#' + k; } }, h('span', { class: 'e' }, e), l)));
+}
+function softRender() { // 입력 중이면 끝날 때까지 미룸
+  const a = document.activeElement;
+  if (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName) && $app().contains(a)) { pendingRender = true; return; }
+  render();
+}
+document.addEventListener('focusout', () => { if (pendingRender) setTimeout(() => { if (pendingRender) softRender(); }, 50); });
+
+/* ---------- 동기화 상태 줄 ---------- */
+function syncLabel() {
+  const s = Sync.st;
+  if (s.status === 'off') return { t: '☁ 이 기기에만 저장 중', err: false };
+  if (s.status === 'loading') return { t: '☁ 연결 중…', err: false };
+  if (s.status === 'signedout') return { t: '☁ 로그인 필요 — 설정에서', err: false };
+  if (s.status === 'offline') return { t: '☁ 오프라인 — 이 기기에 저장 중', err: false };
+  if (s.status === 'error') return { t: '☁ 동기화 문제 — 눌러서 확인 (기록은 안전)', err: true };
+  if (s.pending > 0) return { t: '☁ 올리는 중 ' + s.pending + '건', err: false };
+  return { t: '☁ 동기화됨', err: false };
+}
+function syncChip() {
+  const el = h('button', { class: 'sync', style: 'display:block;width:100%', onclick: () => { location.hash = '#settings'; } });
+  const upd = () => { const l = syncLabel(); el.textContent = l.t; el.className = 'sync' + (l.err ? ' err' : ''); };
+  upd(); cleanups.push(Sync.onChange(upd)); return el;
+}
+
+/* ==================== 오늘 ==================== */
+function viewToday() {
+  const date = S.date, isToday = date === todayStr();
+  const dp = h('input', { type: 'date', value: date, 'aria-label': '날짜 고르기', onchange: e => { if (e.target.value) { S.date = e.target.value; render(); } } });
+  const top = h('div', { class: 'top' }, h('div', { class: 'datebar' },
+    h('button', { class: 'ib', 'aria-label': '이전 날', onclick: () => { S.date = addDays(S.date, -1); render(); } }, '‹'),
+    h('div', { class: 'ttl' }, h('span', null, fmtDateK(date)), h('small', null, isToday ? '오늘' : (date < todayStr() ? '지난 날 · 소급 기록 가능' : '다가올 날')), dp),
+    isToday ? null : h('button', { class: 'pill acc', onclick: () => { S.date = todayStr(); render(); } }, '오늘'),
+    h('button', { class: 'ib', 'aria-label': '다음 날', onclick: () => { S.date = addDays(S.date, 1); render(); } }, '›')), syncChip());
+  const out = [top];
+  const blocks = blocksFor(date), rs = routines();
+  const noData = !rs.length && !items('tpl').length && !blocks.length;
+  if (noData) out.push(h('div', { class: 'card acc' }, h('div', { class: 'empty-state', style: 'padding:10px' }, h('div', { class: 'big' }, '👋'), h('b', null, '처음 오셨네요'), h('p', null, '아래 칸을 눌러 바로 기록을 시작할 수 있어요.\n주간 일정과 루틴은 한 번에 불러올 수도 있어요.'), h('div', { class: 'row', style: 'justify-content:center;flex-wrap:wrap' }, h('button', { class: 'btn acc', onclick: () => { location.hash = '#settings'; } }, '기본 틀 가져오기'), h('button', { class: 'btn', onclick: () => { location.hash = '#routine'; } }, '직접 만들기')))));
+  out.push(budgetCard(date, blocks, rs));
+  const chips = rs.filter(r => r.kind !== 'weight' || true);
+  if (rs.length) out.push(h('div', { class: 'card' }, h('h2', null, '오늘의 루틴'), h('div', { class: 'chips' }, rs.map(r => { const s = routineSummary(r, date); return h('button', { class: 'chip' + (s.done ? ' done' : '') + (s.off ? ' off' : ''), onclick: () => routineSheet(r, date) }, (r.emoji || '') + ' ' + r.name + ' ', h('span', { style: 'font-weight:500' }, s.text), s.done ? ' ✅' : ''); }))));
+  const wr = rs.find(r => r.kind === 'weight');
+  if (wr) out.push(weightCard(date));
+  out.push(timelineCard(date, blocks));
+  if (isToday) { const t = setInterval(() => { if (!sheets.length && view === 'today' && S.date === todayStr()) softRender(); }, 60000); cleanups.push(() => clearInterval(t)); }
+  return out;
+}
+function budgetCard(date, blocks, rs) {
+  const isToday = date === todayStr(), from = isToday ? Math.min(DAY1, Math.max(DAY0, nowMin())) : DAY0;
+  const total = unionMinutes(blocks, DAY0, DAY1), free = (DAY1 - from) - unionMinutes(blocks, from, DAY1);
+  const card = h('div', { class: 'card' }, h('h2', null, '시간 예산 (07~22시)'), h('div', { class: 'budget' },
+    h('div', null, h('b', null, fmtH(total)), h('span', null, '블록 합계')), h('div', null, h('b', null, fmtH(free)), h('span', null, isToday ? '남는 시간(지금부터)' : '남는 시간')), h('div', null, h('b', null, fmtH(DAY1 - DAY0)), h('span', null, '전체'))));
+  const r = rs.find(x => x.kind === 'score');
+  if (r) {
+    const sc = scoreStat(r, date), cand = matchActBlocks(r, date).filter(c => { const l = DB.get(c.logId); return !(l && !l.deleted); });
+    const planned = cand.reduce((s, c) => s + c.points, 0);
+    const need = Math.max(0, sc.remain - planned), sets = Math.max(Math.ceil(need), Math.ceil(sc.setsRemain));
+    const mins = sets * (r.setMin || 10);
+    let t, ok = true;
+    if (sc.ok) t = (r.emoji || '💪') + ' 운동 목표 달성 ✓ (' + fmtNum(sc.points) + '점)';
+    else if (!sets) t = (r.emoji || '💪') + ' 블록 운동 +' + fmtNum(planned) + '점 예정 → 목표 채울 수 있어요';
+    else { ok = mins <= free; t = (r.emoji || '💪') + ' ' + r.target + '점까지 ' + fmtNum(sc.remain) + '점 남음' + (planned ? ' (블록 +' + fmtNum(planned) + '점 예정)' : '') + ' · 세트 약 ' + sets + '개(' + mins + '분) 필요 → ' + (ok ? '가능해요' : '시간이 부족해요'); }
+    card.append(h('div', { class: 'verdict ' + (ok ? 'ok' : 'no') }, t));
+  }
+  return card;
+}
+function weightCard(date) {
+  const w = weightOf(date), cur = w && !w.deleted ? w.kg : '';
+  let prev = null; for (let i = 1; i <= 30; i++) { const p = weightOf(addDays(date, -i)); if (p && !p.deleted) { prev = p; break; } }
+  const inp = h('input', { type: 'number', inputmode: 'decimal', step: '0.1', min: '20', max: '300', placeholder: 'kg', value: String(cur), 'aria-label': '체중(kg)', style: 'width:110px', onkeydown: e => { if (e.key === 'Enter') saveWeight(date, inp.value); } });
+  return h('div', { class: 'card' }, h('div', { class: 'row' }, h('h2', { style: 'margin:0;flex:1' }, '⚖️ 체중'), prev && cur ? h('span', { class: 'muted small' }, '직전 기록 대비 ' + (cur - prev.kg >= 0 ? '+' : '') + round1(cur - prev.kg) + 'kg') : null),
+    h('div', { class: 'row', style: 'margin:8px 0' }, inp, h('span', { class: 'muted' }, 'kg'), h('button', { class: 'btn acc', onclick: () => saveWeight(date, inp.value) }, cur ? '수정' : '저장'), !cur && prev ? h('span', { class: 'muted small' }, '최근 ' + prev.kg) : null), weightChart(date));
+}
+function timelineCard(date, blocks) {
+  const card = h('div', { class: 'card' });
+  const hasTpl = items('tpl').some(t => t.dow.includes(dowOf(date)) && !DB.get('block:t:' + t.id + ':' + date));
+  card.append(h('div', { class: 'row', style: 'margin-bottom:6px' }, h('h2', { style: 'margin:0;flex:1' }, '하루 시간표'), hasTpl ? h('button', { class: 'btn sm', onclick: () => { const n = forceApplyTemplates(date); toast(n + '개 기본 틀을 깔았어요'); } }, '기본 틀 적용') : null, h('button', { class: 'btn sm acc', onclick: () => openBlockSheet({ date }) }, '+ 블록')));
+  const tl = h('div', { class: 'tl', style: 'height:' + (15 * HH) + 'px' });
+  for (let hr = 7; hr <= 22; hr++) { const y = (hr - 7) * HH; tl.append(h('div', { class: 'hl', style: 'top:' + y + 'px' }), h('div', { class: 'ht', style: 'top:' + y + 'px' }, pad(hr))); }
+  for (let hr = 7; hr < 22; hr++) {
+    const seg = freeSeg(hr, blocks); if (!seg) continue;
+    const it = DB.get(entryId(date, hr)), has = it && !it.deleted && (it.line || it.text || (it.photos || []).length);
+    const top = (seg[0] - DAY0) / 60 * HH + 2, ht = (seg[1] - seg[0]) / 60 * HH - 4;
+    tl.append(h('button', { class: 'cell ' + (has ? 'has' : 'empty'), style: 'top:' + top + 'px;height:' + ht + 'px', 'aria-label': hr + '시 칸 기록', onclick: () => openEntry({ kind: 'entry', date, hour: hr }) },
+      h('span', { class: 't' }, has ? (it.line || it.text.slice(0, 40) || '사진') : '＋ 기록'), it && it.text ? h('span', { class: 'ic' }, '📝') : null, it && (it.photos || []).length ? h('span', { class: 'ic' }, '📷' + it.photos.length) : null));
+  }
+  // 블록 (겹치면 옆으로 나눔)
+  const lanes = []; const place = new Map();
+  blocks.forEach(b => { let l = lanes.findIndex(e => e <= b.start); if (l < 0) { l = lanes.length; lanes.push(0); } lanes[l] = b.end; place.set(b.id, l); });
+  const nl = Math.max(1, lanes.length);
+  blocks.forEach(b => {
+    const l = place.get(b.id), top = (Math.max(b.start, DAY0) - DAY0) / 60 * HH + 1, ht = (Math.min(b.end, DAY1) - Math.max(b.start, DAY0)) / 60 * HH - 2;
+    tl.append(h('button', { class: 'blk', style: `top:${top}px;height:${ht}px;left:calc(48px + (100% - 48px) * ${l / nl});width:calc((100% - 48px) / ${nl} - 3px)`, 'aria-label': b.title + ' ' + fmtT(b.start) + '~' + fmtT(b.end), onclick: () => openEntry({ kind: 'block', id: b.id }) },
+      h('b', null, (b.tplId ? '↻ ' : '') + b.title), h('span', { class: 'tm' }, fmtT(b.start) + '~' + fmtT(b.end) + ((b.photos || []).length ? ' 📷' + b.photos.length : '')), b.line ? h('div', { class: 'ln' }, b.line) : (b.text ? h('div', { class: 'ln' }, '📝') : null)));
+  });
+  if (date === todayStr() && nowMin() >= DAY0 && nowMin() <= DAY1) tl.append(h('div', { class: 'now', style: 'top:' + ((nowMin() - DAY0) / 60 * HH) + 'px' }));
+  card.append(tl);
+  if (!blocks.length) card.append(h('div', { class: 'muted small', style: 'text-align:center;margin-top:6px' }, '블록이 없어요 — "+ 블록"으로 일정을 넣거나, 칸을 눌러 바로 기록하세요'));
+  return card;
+}
+function freeSeg(hour, bl) {
+  const s = hour * 60, e = s + 60;
+  const cov = bl.filter(b => b.end > s && b.start < e).map(b => [Math.max(b.start, s), Math.min(b.end, e)]).sort((a, b) => a[0] - b[0]);
+  let best = null, cur = s;
+  for (const [a, b] of cov) { if (a - cur > 0 && (!best || a - cur > best[1] - best[0])) best = [cur, a]; cur = Math.max(cur, b); }
+  if (e - cur > 0 && (!best || e - cur > best[1] - best[0])) best = [cur, e];
+  return best;
+}
+
+/* ==================== 일기 (3단계) ==================== */
+function viewJournal() {
+  return [h('div', { class: 'top' }, h('h1', { style: 'margin:6px 0;font-size:20px' }, '일기')), h('div', { class: 'card' }, h('div', { class: 'empty-state' }, h('div', { class: 'big' }, '🌱'), h('b', null, '준비 중이에요'), h('p', null, '지금은 시간별 기록을 차곡차곡 쌓아 두세요.\n3단계에서 쌓인 기록으로 하루·주간·월간 일기가 자동으로 만들어져요.')))];
+}
+
+/* ==================== 루틴 탭 ==================== */
+function viewRoutine() {
+  const out = [h('div', { class: 'top' }, h('h1', { style: 'margin:6px 0 8px;font-size:20px' }, '루틴'), seg([['routines', '루틴'], ['tpl', '주간 기본 틀']], S.seg, v => { S.seg = v; render(); }))];
+  if (S.seg === 'tpl') return out.concat(tplList());
+  const rs = routines(), date = todayStr();
+  if (!rs.length) out.push(h('div', { class: 'card' }, h('div', { class: 'empty-state' }, h('div', { class: 'big' }, '✅'), h('b', null, '아직 루틴이 없어요'), h('p', null, '아래에서 추가하거나, 설정에서 기본 틀을 가져오세요.'))));
+  rs.forEach(r => {
+    const s = routineSummary(r, date);
+    const c = h('div', { class: 'card' }, h('div', { class: 'row' }, h('b', { class: 'grow', style: 'font-size:17px' }, (r.emoji || '') + ' ' + r.name), h('span', { class: 'tag' }, { count: '횟수형', score: '점수형', progress: '진도형', weight: '체중' }[r.kind])));
+    if (r.kind === 'progress') c.append(h('div', { class: 'muted small', style: 'margin:4px 0 8px' }, '주 ' + (r.days || []).length + '일(' + (r.days || []).map(d => DOW[d]).join('·') + ') × 하루 ' + (r.perDay || 3) + '과'), progressBars(progressStat(r, date)));
+    else if (r.kind === 'score') { const sc = scoreStat(r, date); c.append(h('div', { class: 'muted small', style: 'margin:4px 0 6px' }, '하루 ' + r.target + '점 · 오늘 ' + fmtNum(sc.points) + '점 · 남은 ' + fmtNum(sc.remain) + '점' + (r.minSets ? ' · 근력 세트 ' + fmtNum(sc.sets) + '/' + r.minSets : '')), barOf(sc.points / sc.target * 100), h('div', { class: 'muted small', style: 'margin-top:6px' }, (r.acts || []).map(a => a.name + ' ' + fmtNum(a.points) + '점/' + a.unit).join(' · ')));
+    } else c.append(h('div', { class: 'muted small', style: 'margin:4px 0' }, (r.kind === 'count' ? { day: '매일', week: '매주', month: '매달' }[r.period] + ' ' + r.target + '회 · ' : '') + '현재 ' + s.text));
+    c.append(h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'btn acc grow', onclick: () => routineSheet(r, date) }, '기록하기'), h('button', { class: 'btn grow', onclick: () => openRoutineEditor(r) }, '수정·삭제')));
+    out.push(c);
+  });
+  out.push(h('button', { class: 'btn block', onclick: () => {
+    openSheet('어떤 루틴을 추가할까요?', api => {
+      api.body.append(...[['count', '🔁 횟수형', '주기(하루/주/달)마다 목표 N회 — 예: 기도, 독서 1회'], ['score', '🎯 점수형', '활동을 점수로 환산해 목표 채우기 — 예: 운동'], ['progress', '📈 진도형', '과목·분량·진도바·예상 완료일 — 예: 말씀 묵상'], ['weight', '⚖️ 체중', '아침 체중 기록·그래프']].map(([k, t, d]) => h('button', { class: 'card', style: 'display:block;width:100%;text-align:left', onclick: () => { api.destroy(); openRoutineEditor(null, k); } }, h('b', null, t), h('div', { class: 'muted small' }, d))));
+    });
+  } }, '+ 루틴 추가'));
+  return out;
+}
+function tplList() {
+  const ts = items('tpl'); const out = [];
+  out.push(h('div', { class: 'muted small', style: 'margin:0 0 10px' }, '요일마다 반복되는 블록이에요. 그 날 시간표에 자동으로 깔리고, 당일엔 그 날만 고칠 수 있어요.'));
+  if (!ts.length) out.push(h('div', { class: 'card' }, h('div', { class: 'empty-state' }, h('div', { class: 'big' }, '🗓️'), h('b', null, '반복 블록이 없어요'), h('p', null, '아래 버튼으로 추가하거나, 설정에서 기본 틀을 가져오세요.'))));
+  DCH_ORDER.forEach(d => {
+    const list = ts.filter(t => t.dow.includes(d)).sort((a, b) => a.start - b.start); if (!list.length) return;
+    out.push(h('div', { class: 'card' }, h('h2', null, DOW[d] + '요일'), h('ul', { class: 'lst' }, list.map(t => h('li', null, h('button', { class: 'grow', style: 'text-align:left;min-height:44px', onclick: () => openBlockSheet({ tpl: t }) }, h('b', null, t.title), h('div', { class: 'muted small' }, fmtT(t.start) + '~' + fmtT(t.end) + (t.dow.length > 1 ? ' · ' + t.dow.map(x => DOW[x]).join('·') + ' 반복' : ''))), h('button', { class: 'btn sm', onclick: () => openBlockSheet({ tpl: t }) }, '수정'))))));
+  });
+  out.push(h('button', { class: 'btn acc block', onclick: () => openBlockSheet({ date: todayStr(), tpl: { title: '', dow: [dowOf(todayStr())] } }) }, '+ 반복 블록 추가'));
+  return out;
+}
+
+/* ==================== 설정 ==================== */
+function viewSettings() {
+  const out = [h('div', { class: 'top' }, h('h1', { style: 'margin:6px 0;font-size:20px' }, '설정'))];
+  const theme = localStorage.getItem('dl.theme') || 'auto';
+  out.push(h('div', { class: 'card' }, h('h2', null, '화면 색'), seg([['auto', '자동'], ['light', '밝게'], ['dark', '어둡게']], theme, v => { localStorage.setItem('dl.theme', v); applyTheme(); })));
+  const file = h('input', { type: 'file', accept: '.json,application/json', class: 'hidden', onchange: async e => { const f = e.target.files[0]; e.target.value = ''; if (f) importSeedFile(f); } });
+  out.push(h('div', { class: 'card' }, h('h2', null, '기본 틀 가져오기'), h('p', { class: 'muted small', style: 'margin:0 0 10px' }, '주간 일정(반복 블록)과 루틴이 담긴 JSON 파일을 불러와요. 이미 있는 항목은 건너뛰어서 여러 번 눌러도 중복되지 않아요.'), h('button', { class: 'btn acc block', onclick: () => file.click() }, '📂 JSON 파일 고르기'), file));
+  out.push(syncCard());
+  out.push(h('div', { class: 'card' }, h('h2', null, '내 데이터'), h('button', { class: 'btn block', onclick: exportData }, '⬇ 백업 파일 내려받기 (사진 제외)'), h('div', { class: 'muted small', style: 'margin-top:8px' }, DB.mem ? '⚠ 이 브라우저에서는 저장소를 쓸 수 없어 창을 닫으면 기록이 사라져요. (' + DB.openErr + ')' : '기록은 이 기기의 브라우저 저장소(IndexedDB)에 먼저 저장돼요. 인터넷 없이도 동작해요.')));
+  const ver = h('span', null, BUILD);
+  out.push(h('div', { class: 'card' }, h('h2', null, '앱 정보'), h('div', { class: 'kv' }, h('span', null, '빌드'), ver), h('div', { class: 'kv' }, h('span', null, '서비스워커'), h('span', { id: 'swv' }, '확인 중…'))));
+  swVersion().then(v => { const e = document.getElementById('swv'); if (e) e.textContent = v || '없음(미등록)'; });
+  return out;
+}
+function syncCard() {
+  const box = h('div', { class: 'card' });
+  const em = h('input', { type: 'email', autocomplete: 'username', placeholder: '이메일 (마이플래너와 같은 계정)', 'aria-label': '이메일', value: Sync.ls.get('email') || '' });
+  const pw = h('input', { type: 'password', autocomplete: 'current-password', placeholder: '비밀번호', 'aria-label': '비밀번호', style: 'margin-top:8px' });
+  const msg = h('div', { class: 'errbox hidden' });
+  const body = h('div');
+  const login = async () => {
+    const e = em.value.trim(), p = pw.value;
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) { msg.textContent = '이메일 주소를 확인해 주세요'; msg.classList.remove('hidden'); return; }
+    if (p.length < 6) { msg.textContent = '비밀번호는 6자 이상이에요'; msg.classList.remove('hidden'); return; }
+    if (!navigator.onLine) { msg.textContent = '인터넷에 연결된 뒤 다시 눌러 주세요'; msg.classList.remove('hidden'); return; }
+    msg.classList.add('hidden'); btn.disabled = true; btn.textContent = '로그인 중…';
+    try { Sync.ls.set('email', e); await Sync.signIn(e, p, false); pw.value = ''; toast('로그인했어요'); } catch (err) { msg.textContent = (Sync.st.err && Sync.st.err.text) || '로그인하지 못했어요'; msg.classList.remove('hidden'); }
+    btn.disabled = false; btn.textContent = '로그인';
+  };
+  const btn = h('button', { class: 'btn acc block', style: 'margin-top:10px', onclick: login }, '로그인');
+  pw.addEventListener('keydown', e => { if (e.key === 'Enter') login(); });
+  const form = h('div', null, em, pw, msg, btn, h('p', { class: 'muted small' }, '로그인하면 폰과 노트북이 같은 기록을 공유해요. 로그인 없이도 이 기기에선 정상 동작해요.'));
+  const draw = () => {
+    const s = Sync.st, l = syncLabel();
+    body.replaceChildren(h('div', { class: 'kv' }, h('span', null, '상태'), h('b', { style: l.err ? 'color:var(--warn)' : '' }, l.t.replace('☁ ', ''))));
+    if (s.user) {
+      body.append(h('div', { class: 'kv' }, h('span', null, '계정'), h('span', null, s.user.email)), h('div', { class: 'kv' }, h('span', null, '마지막 동기화'), h('span', null, s.last ? new Date(s.last).toLocaleTimeString('ko-KR') : '—')), h('div', { class: 'kv' }, h('span', null, '올리기 대기'), h('span', null, DB.dirtyItems().length + '건')));
+      if (s.err) body.append(h('div', { class: 'errbox' }, '⚠ ' + s.err.text + (s.err.code ? ' (' + s.err.code + ')' : '')));
+      const lp = h('label', { class: 'row', style: 'min-height:44px;margin-top:6px' }, h('input', { type: 'checkbox', checked: Sync.longPoll(), style: 'width:22px;height:22px;min-height:0', onchange: e => { Sync.setLongPoll(e.target.checked); toast('앱을 다시 열면 적용돼요'); } }), h('span', { class: 'small' }, '연결이 불안정하면 켜기 (롱폴링)'));
+      body.append(lp, h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'btn grow', onclick: () => { Sync.st.err = null; Sync.now(); toast('동기화를 시도해요'); } }, '지금 동기화'), h('button', { class: 'btn danger grow', onclick: async () => { if (await askConfirm('로그아웃할까요?\n이 기기의 기록은 그대로 남고, 다른 기기와 맞추는 것만 멈춰요.', { ok: '로그아웃', danger: true })) { await Sync.signOut(); toast('로그아웃했어요'); } } }, '로그아웃')));
+    } else {
+      if (s.err && s.status !== 'signedout' || s.err && s.err.where === 'load') body.append(h('div', { class: 'errbox' }, '⚠ ' + s.err.text));
+      if (s.status === 'loading') body.append(h('div', { class: 'muted' }, '서버에 연결하는 중…'));
+      else body.append(form);
+    }
+  };
+  box.append(h('h2', null, '동기화 (Firebase)'), body); draw();
+  cleanups.push(Sync.onChange(() => { if (!document.activeElement || !form.contains(document.activeElement)) draw(); else { const l = syncLabel(); } }));
+  return box;
+}
+async function swVersion() {
+  try { if (!('serviceWorker' in navigator)) return null; const reg = await navigator.serviceWorker.getRegistration(); if (!reg || !reg.active) return null; return await new Promise(res => { const t = setTimeout(() => res('응답 없음'), 1500); navigator.serviceWorker.addEventListener('message', function f(e) { if (e.data && e.data.version) { clearTimeout(t); navigator.serviceWorker.removeEventListener('message', f); res(e.data.version); } }); reg.active.postMessage('version'); }); } catch (e) { return null; }
+}
+function exportData() {
+  const blob = new Blob([JSON.stringify({ format: 'daylog-backup', version: 1, at: new Date().toISOString(), items: DB.exportAll() }, null, 1)], { type: 'application/json' });
+  const a = h('a', { href: URL.createObjectURL(blob), download: 'daylog-backup-' + todayStr() + '.json' }); document.body.append(a); a.click(); a.remove(); toast('백업 파일을 만들었어요');
+}
+function applyTheme() { const t = localStorage.getItem('dl.theme') || 'auto'; if (t === 'auto') document.documentElement.removeAttribute('data-theme'); else document.documentElement.setAttribute('data-theme', t); }
+
+/* ---------- 기본 틀(seed) 가져오기 ---------- */
+const DAYMAP = { 일: 0, 월: 1, 화: 2, 수: 3, 목: 4, 금: 5, 토: 6 };
+async function importSeedFile(f) {
+  let o;
+  try { o = JSON.parse(await f.text()); } catch (e) { toast('JSON 파일을 읽을 수 없어요'); return; }
+  if (!o || o.format !== 'daylog-seed' || !Array.isArray(o.templates || []) || !Array.isArray(o.routines || [])) { toast('하루기록 기본 틀 파일이 아니에요'); return; }
+  const tplKey = t => [t.title, t.start, t.end, [...t.dow].sort().join('')].join('|');
+  const have = new Set(items('tpl').map(tplKey)), haveR = new Set(routines().map(r => r.name));
+  const newT = [], newR = [];
+  for (const t of o.templates || []) {
+    const dow = (t.days || []).map(d => DAYMAP[d]).filter(x => x != null); if (!t.title || !dow.length || !/^\d\d:\d\d$/.test(t.start) || !/^\d\d:\d\d$/.test(t.end)) continue;
+    const rec = { title: t.title, start: toMin(t.start), end: toMin(t.end), dow }; if (!have.has(tplKey(rec))) newT.push(rec);
+  }
+  for (const r of o.routines || []) { if (r.name && ['count', 'score', 'progress', 'weight'].includes(r.kind) && !haveR.has(r.name)) newR.push(r); }
+  if (!newT.length && !newR.length) { toast('이미 모두 들어 있어요 (새로 추가할 것 없음)'); return; }
+  if (!(await askConfirm('주간 반복 블록 ' + newT.length + '개, 루틴 ' + newR.length + '개를 추가할까요?\n(이미 있는 항목은 건너뛰어요)', { ok: '추가하기' }))) return;
+  const since = todayStr(); let ord = Date.now();
+  newT.forEach(t => DB.put({ id: 'tpl:' + uid(), type: 'tpl', since, ...t }));
+  newR.forEach(r => {
+    const d = { id: 'routine:' + uid(), type: 'routine', kind: r.kind, name: r.name, emoji: r.emoji || '', order: ord++ };
+    if (r.kind === 'count') Object.assign(d, { period: r.period || 'day', target: r.target || 1 });
+    if (r.kind === 'score') Object.assign(d, { target: r.target || 10, minSets: r.minSets || 0, setMin: r.setMin || 10, acts: (r.acts || []).map(a => ({ id: 'a' + uid(), name: a.name, unit: a.unit || '시간', points: a.points || 1, strength: !!a.strength, match: a.match || '' })) });
+    if (r.kind === 'progress') Object.assign(d, { days: (r.days || []).map(x => DAYMAP[x]).filter(x => x != null), perDay: r.perDay || 3, subjects: (r.subjects || []).map(s => ({ id: 's' + uid(), name: s.name, total: s.total > 0 ? s.total : null })) });
+    DB.put(d);
+  });
+  toast('가져왔어요 ✓ 블록 ' + newT.length + '개 · 루틴 ' + newR.length + '개'); Sync.kick();
+}
+
+/* ==================== 체크 화면 (#check) ==================== */
+function viewCheck() {
+  const date = todayStr(), now = new Date(), hr = now.getHours();
+  const prev = Math.min(21, Math.max(7, hr - 1));
+  const out = [h('div', { class: 'top' }, h('h1', { style: 'margin:6px 0;font-size:20px' }, '⏰ ' + pad(hr) + ':' + pad(now.getMinutes()) + ' 체크'), h('div', { class: 'muted small' }, fmtDateK(date)), syncChip())];
+  const rs = routines();
+  if (!rs.length) out.push(h('div', { class: 'card' }, h('div', { class: 'empty-state' }, '아직 루틴이 없어요. 설정에서 기본 틀을 가져오거나 루틴 탭에서 추가하세요.')));
+  rs.forEach(r => {
+    const s = routineSummary(r, date), c = h('div', { class: 'card' + (s.done ? ' acc' : '') }, h('div', { class: 'row' }, h('b', { class: 'grow' }, (r.emoji || '') + ' ' + r.name), h('span', { class: 'muted' }, s.text + (s.done ? ' ✅' : ''))));
+    if (r.kind === 'count') c.append(h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'btn acc grow', onclick: () => { addLog(r, date, { n: 1 }); toast(r.name + ' 완료 ✓'); } }, '완료'), h('button', { class: 'btn grow', onclick: () => { addLog(r, date, { n: 0, partial: true }); toast(r.name + ' 일부만 기록'); } }, '일부만')));
+    if (r.kind === 'score') {
+      const st = scoreStat(r, date), a0 = (r.acts || []).find(a => a.strength) || (r.acts || [])[0];
+      c.append(h('div', { style: 'margin-top:8px' }, barOf(st.points / st.target * 100)), h('div', { class: 'muted small', style: 'margin:4px 0 8px' }, '남은 ' + fmtNum(st.remain) + '점' + (st.setsRemain ? ' · 근력 세트 ' + fmtNum(st.setsRemain) + '개 더' : '')),
+        h('div', { class: 'row' }, a0 ? h('button', { class: 'btn acc grow', onclick: () => { addLog(r, date, { aid: a0.id, qty: 1, points: a0.points }); toast(a0.name + ' +1 ✓'); } }, a0.name.split(' ')[0] + ' +1') : null, h('button', { class: 'btn grow', onclick: () => routineSheet(r, date) }, '다른 활동·일부만')));
+    }
+    if (r.kind === 'progress') {
+      const ps = progressStat(r, date); const subs = r.subjects || [];
+      if (!ps.isDay) c.append(h('div', { class: 'muted small', style: 'margin-top:6px' }, '오늘은 묵상 쉬는 날이에요'), h('button', { class: 'btn sm', style: 'margin-top:6px', onclick: () => routineSheet(r, date) }, '그래도 기록하기'));
+      else if (subs.length) {
+        const sel = h('select', { 'aria-label': '과목' }, subs.map(x => h('option', { value: x.id }, x.name))); sel.value = Sync.ls.get('lastSubj') || subs[0].id; if (!sel.value) sel.value = subs[0].id;
+        c.append(h('div', { style: 'margin-top:8px' }, sel), h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'btn acc grow', onclick: () => { Sync.ls.set('lastSubj', sel.value); addLog(r, date, { sid: sel.value, lessons: ps.perDay, minutes: 0 }); toast('묵상 ' + ps.perDay + '과 완료 ✓'); } }, '완료 (' + ps.perDay + '과)'), h('button', { class: 'btn grow', onclick: () => routineSheet(r, date) }, '일부만')));
+      } else c.append(h('button', { class: 'btn sm', style: 'margin-top:6px', onclick: () => openRoutineEditor(r) }, '과목 추가하기'));
+    }
+    if (r.kind === 'weight') {
+      const w = weightOf(date), inp = h('input', { type: 'number', inputmode: 'decimal', step: '0.1', placeholder: 'kg', value: w && !w.deleted ? String(w.kg) : '', 'aria-label': '체중(kg)', style: 'width:110px' });
+      c.append(h('div', { class: 'row', style: 'margin-top:8px' }, inp, h('button', { class: 'btn acc', onclick: () => saveWeight(date, inp.value) }, '저장')));
+    }
+    out.push(c);
+  });
+  // 지난 1시간
+  const tg = targetAt(date, prev), ex = getTarget(tg);
+  const inp = h('input', { type: 'text', maxlength: '120', placeholder: '한 줄로 (예: 주간보고 정리)', value: ex && ex.line || '', 'aria-label': '지난 1시간 한 일' });
+  const doSave = () => {
+    const v = inp.value.trim(); if (!v) { toast('한 줄을 적어 주세요'); return; }
+    const cur = getTarget(tg) || { id: entryId(date, prev), type: 'entry', date, hour: prev, text: '', photos: [] };
+    cur.line = v; DB.put(cur); Sync.kick(); toast('저장했어요 ✓'); status.textContent = '✓ ' + pad(prev) + '시 칸에 저장됨';
+  };
+  const status = h('div', { class: 'muted small', style: 'margin-top:6px;font-weight:600' }, S.chkSaved === prev ? '✓ ' + pad(prev) + '시 칸에 저장됐어요 (고치면 덮어써요)' : (ex && ex.line ? '이미 적은 내용이 있어요 — 고치면 덮어써요' : ''));
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter') doSave(); });
+  out.push(h('div', { class: 'card' }, h('h2', null, '지난 1시간 뭐 했어요?  (' + pad(prev) + ':00~' + pad(prev + 1) + ':00' + (tg.kind === 'block' ? ' · ' + DB.get(tg.id).title : '') + ')'), inp, h('button', { class: 'btn acc block', style: 'margin-top:10px', onclick: doSave }, '저장'), status));
+  out.push(h('button', { class: 'btn block', onclick: () => { location.hash = '#today'; } }, '오늘 화면 보기'));
+  return out;
+}
+
+/* ==================== 시작 ==================== */
+async function boot() {
+  applyTheme();
+  await DB.open();
+  window.addEventListener('hashchange', route);
+  DB.onChange(softRender);
+  window.addEventListener('db-write-error', () => toast('이 기기에 저장하지 못했어요: ' + DB.lastWriteErr));
+  DB.onChange(() => Sync.kick());
+  route();
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
+  Sync.init();
+}
+boot();
