@@ -193,6 +193,7 @@ function viewSettings() {
     presetBtn('btn acc block'),
     h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'btn grow', onclick: openPasteImport }, '📋 텍스트 붙여넣기'), h('button', { class: 'btn grow', onclick: () => file.click() }, '📂 파일 고르기')), file, res));
   out.push(syncCard());
+  out.push(pushCard());
   out.push(h('div', { class: 'card' }, h('h2', null, '내 데이터'), h('button', { class: 'btn block', onclick: exportData }, '⬇ 백업 파일 내려받기 (사진 제외)'), h('div', { class: 'muted small', style: 'margin-top:8px' }, DB.mem ? '⚠ 이 브라우저에서는 저장소를 쓸 수 없어 창을 닫으면 기록이 사라져요. (' + DB.openErr + ')' : '기록은 이 기기의 브라우저 저장소(IndexedDB)에 먼저 저장돼요. 인터넷 없이도 동작해요.')));
   const ver = h('span', null, BUILD);
   out.push(h('div', { class: 'card' }, h('h2', null, '앱 정보'), h('div', { class: 'kv' }, h('span', null, '빌드'), ver), h('div', { class: 'kv' }, h('span', null, '서비스워커'), h('span', { id: 'swv' }, '확인 중…'))));
@@ -233,6 +234,38 @@ function syncCard() {
   };
   box.append(h('h2', null, '동기화 (Firebase)'), body); draw();
   cleanups.push(Sync.onChange(() => { if (!document.activeElement || !form.contains(document.activeElement)) draw(); else { const l = syncLabel(); } }));
+  return box;
+}
+/* 🔔 알림 — 이 기기에서 매시 정각 알림 켜기/끄기 */
+function pushCard() {
+  const body = h('div'), box = h('div', { class: 'card', id: 'push-card' }, h('h2', null, '🔔 알림'), body);
+  let busy = false, err = '';
+  const MSG = {
+    unsupported: '이 브라우저는 알림(웹 푸시)을 지원하지 않아요.',
+    needinstall: '아이폰은 Safari 공유 버튼 → "홈 화면에 추가"로 설치한 뒤, 홈 화면의 앱에서 켤 수 있어요. (iOS 16.4 이상)',
+    denied: '알림이 차단돼 있어요. 브라우저·기기 설정에서 이 앱의 알림을 허용한 뒤 다시 켜 주세요.',
+    loggedout: '동기화 로그인 후 켤 수 있어요. (알림 서버가 내 기록을 읽어야 해서 로그인이 필요해요)',
+    off: '꺼져 있어요. 켜면 매시 정각(07~21시)에 체크 알림, 22시에 마감 알림이 와요. 블록 시간엔 쉬어요.',
+    on: '켜져 있어요. 매시 정각 알림을 받아요. 블록 시간엔 쉬고, 22시엔 마감 알림이 와요.'
+  };
+  const LABEL = { unsupported: '지원 안 됨', needinstall: '홈 화면 추가 필요', denied: '권한 거부됨', loggedout: '로그인 필요', off: '꺼짐', on: '켜짐' };
+  async function draw() {
+    const s = await Push.state();
+    if (!box.isConnected && body.childNodes.length) return;
+    const kids = [h('div', { class: 'kv' }, h('span', null, '상태'), h('b', null, LABEL[s])), h('p', { class: 'muted small', style: 'margin:8px 0' }, MSG[s])];
+    if (err) kids.push(h('div', { class: 'errbox' }, '⚠ ' + err));
+    if (s === 'off' || s === 'loggedout') kids.push(h('button', { class: 'btn acc block', id: 'push-on', disabled: busy || s === 'loggedout', onclick: toggle(true) }, busy ? '켜는 중…' : '이 기기 알림 켜기'));
+    if (s === 'on') kids.push(h('button', { class: 'btn danger block', id: 'push-off', disabled: busy, onclick: toggle(false) }, '이 기기 알림 끄기'));
+    body.replaceChildren(...kids);
+  }
+  const toggle = on => async () => {
+    busy = true; err = ''; draw();
+    try { if (on) { await Push.enable(); toast('알림을 켰어요'); } else { await Push.disable(); toast('알림을 껐어요'); } }
+    catch (e) { err = String(e && e.message || e); }
+    busy = false; draw();
+  };
+  draw();
+  cleanups.push(Sync.onChange(draw));
   return box;
 }
 async function swVersion() {

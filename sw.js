@@ -1,7 +1,7 @@
 /* 하루기록 서비스워커 — network-first (항상 최신 우선, 오프라인이면 캐시). VERSION 은 app.js 의 BUILD 와 같게 유지 */
-const VERSION = 'v2026.12.10d';
+const VERSION = 'v2026.12.10e';
 const CACHE = 'daylog-' + VERSION;
-const ASSETS = ['./', 'index.html', 'style.css', 'db.js', 'sync.js', 'core.js', 'sheets.js', 'app.js', 'manifest.json', 'icon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
+const ASSETS = ['./', 'index.html', 'style.css', 'db.js', 'sync.js', 'push.js', 'core.js', 'sheets.js', 'app.js', 'manifest.json', 'icon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS.map(a => new Request(a, { cache: 'reload' })))).then(() => self.skipWaiting()));
@@ -21,4 +21,23 @@ self.addEventListener('fetch', e => {
       return res;
     }).catch(() => caches.match(req, { ignoreSearch: true }).then(r => r || caches.match('index.html')))
   );
+});
+
+/* 웹 푸시: 서버(정각 발송기)가 보낸 {title, body, url} 을 알림으로 표시. 같은 tag 라 새 알림이 이전 것을 대체 */
+self.addEventListener('push', e => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch (err) { d = { body: e.data ? e.data.text() : '' }; }
+  e.waitUntil(self.registration.showNotification(d.title || '하루기록', {
+    body: d.body || '', tag: 'daylog-hour', renotify: true, icon: 'icon-192.png', badge: 'icon-192.png',
+    data: { url: d.url || './#check' }
+  }));
+});
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  const url = new URL((e.notification.data && e.notification.data.url) || './#check', self.registration.scope).href;
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(cs => {
+    const c = cs.find(x => x.url.startsWith(self.registration.scope));
+    if (c) return c.focus().then(w => { if (w && 'navigate' in w) return w.navigate(url); });
+    return self.clients.openWindow(url);
+  }));
 });
