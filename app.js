@@ -61,7 +61,8 @@ function viewToday() {
   const out = [top];
   const blocks = blocksFor(date), rs = routines();
   const noData = !rs.length && !items('tpl').length && !blocks.length;
-  if (noData) out.push(h('div', { class: 'card acc' }, h('div', { class: 'empty-state', style: 'padding:10px' }, h('div', { class: 'big' }, '👋'), h('b', null, '처음 오셨네요'), h('p', null, '아래 칸을 눌러 바로 기록을 시작할 수 있어요.\n주간 일정과 루틴은 한 번에 불러올 수도 있어요.'), h('div', { class: 'row', style: 'justify-content:center;flex-wrap:wrap' }, h('button', { class: 'btn acc', onclick: () => { location.hash = '#settings'; } }, '기본 틀 가져오기'), h('button', { class: 'btn', onclick: () => { location.hash = '#routine'; } }, '직접 만들기')))));
+  if (noData) out.push(h('div', { class: 'card acc' }, h('div', { class: 'empty-state', style: 'padding:10px' }, h('div', { class: 'big' }, '👋'), h('b', null, '처음 오셨네요'), h('p', null, '아래 칸을 눌러 바로 기록을 시작할 수 있어요.\n주간 일정과 루틴은 한 번에 불러올 수도 있어요.'), h('div', { class: 'row', style: 'justify-content:center;flex-wrap:wrap' }, presetBtn('btn acc'), h('button', { class: 'btn', onclick: () => { location.hash = '#settings'; } }, '주간 일정 가져오기'), h('button', { class: 'btn', onclick: () => { location.hash = '#routine'; } }, '직접 만들기')))));
+  else if (!rs.length) out.push(h('div', { class: 'card acc' }, h('b', null, '아직 루틴이 없어요'), h('p', { class: 'muted small', style: 'margin:4px 0 10px' }, '운동·기도·말씀 묵상·체중 루틴을 한 번에 만들 수 있어요.'), presetBtn('btn acc block')));
   out.push(budgetCard(date, blocks, rs));
   const chips = rs.filter(r => r.kind !== 'weight' || true);
   if (rs.length) out.push(h('div', { class: 'card' }, h('h2', null, '오늘의 루틴'), h('div', { class: 'chips' }, rs.map(r => { const s = routineSummary(r, date); return h('button', { class: 'chip' + (s.done ? ' done' : '') + (s.off ? ' off' : ''), onclick: () => routineSheet(r, date) }, (r.emoji || '') + ' ' + r.name + ' ', h('span', { style: 'font-weight:500' }, s.text), s.done ? ' ✅' : ''); }))));
@@ -143,7 +144,7 @@ function viewRoutine() {
   const out = [h('div', { class: 'top' }, h('h1', { style: 'margin:6px 0 8px;font-size:20px' }, '루틴'), seg([['routines', '루틴'], ['tpl', '주간 기본 틀']], S.seg, v => { S.seg = v; render(); }))];
   if (S.seg === 'tpl') return out.concat(tplList());
   const rs = routines(), date = todayStr();
-  if (!rs.length) out.push(h('div', { class: 'card' }, h('div', { class: 'empty-state' }, h('div', { class: 'big' }, '✅'), h('b', null, '아직 루틴이 없어요'), h('p', null, '아래에서 추가하거나, 설정에서 기본 틀을 가져오세요.'))));
+  if (!rs.length) out.push(h('div', { class: 'card' }, h('div', { class: 'empty-state' }, h('div', { class: 'big' }, '✅'), h('b', null, '아직 루틴이 없어요'), h('p', null, '추천 루틴(운동·기도·말씀 묵상·체중)을 한 번에 만들거나, 아래에서 직접 추가하세요.'), h('div', { class: 'row', style: 'justify-content:center' }, presetBtn('btn acc')))));
   rs.forEach(r => {
     const s = routineSummary(r, date);
     const c = h('div', { class: 'card' }, h('div', { class: 'row' }, h('b', { class: 'grow', style: 'font-size:17px' }, (r.emoji || '') + ' ' + r.name), h('span', { class: 'tag' }, { count: '횟수형', score: '점수형', progress: '진도형', weight: '체중' }[r.kind])));
@@ -177,8 +178,12 @@ function viewSettings() {
   const out = [h('div', { class: 'top' }, h('h1', { style: 'margin:6px 0;font-size:20px' }, '설정'))];
   const theme = localStorage.getItem('dl.theme') || 'auto';
   out.push(h('div', { class: 'card' }, h('h2', null, '화면 색'), seg([['auto', '자동'], ['light', '밝게'], ['dark', '어둡게']], theme, v => { localStorage.setItem('dl.theme', v); applyTheme(); })));
-  const file = h('input', { type: 'file', accept: '.json,application/json', class: 'hidden', onchange: async e => { const f = e.target.files[0]; e.target.value = ''; if (f) importSeedFile(f); } });
-  out.push(h('div', { class: 'card' }, h('h2', null, '기본 틀 가져오기'), h('p', { class: 'muted small', style: 'margin:0 0 10px' }, '주간 일정(반복 블록)과 루틴이 담긴 JSON 파일을 불러와요. 이미 있는 항목은 건너뛰어서 여러 번 눌러도 중복되지 않아요.'), h('button', { class: 'btn acc block', onclick: () => file.click() }, '📂 JSON 파일 고르기'), file));
+  const file = h('input', { type: 'file', class: 'hidden', onchange: async e => { const f = e.target.files[0]; e.target.value = ''; if (f) importSeedFile(f); } }); // accept 제한 없음: iOS 파일 앱에서 .json 이 회색으로 막히는 문제 회피
+  const res = importResult ? h('div', { class: importResult.ok ? 'okbox' : 'errbox', id: 'import-result', style: 'white-space:pre-line' }, importResult.text) : null;
+  out.push(h('div', { class: 'card' }, h('h2', null, '기본 틀 가져오기'),
+    h('p', { class: 'muted small', style: 'margin:0 0 10px' }, '루틴은 아래 추천 버튼으로 바로 만들 수 있어요. 주간 일정(반복 블록)은 JSON 텍스트를 붙여넣거나 파일로 불러와요. 이미 있는 항목은 건너뛰어서 여러 번 눌러도 중복되지 않아요.'),
+    presetBtn('btn acc block'),
+    h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'btn grow', onclick: openPasteImport }, '📋 텍스트 붙여넣기'), h('button', { class: 'btn grow', onclick: () => file.click() }, '📂 파일 고르기')), file, res));
   out.push(syncCard());
   out.push(h('div', { class: 'card' }, h('h2', null, '내 데이터'), h('button', { class: 'btn block', onclick: exportData }, '⬇ 백업 파일 내려받기 (사진 제외)'), h('div', { class: 'muted small', style: 'margin-top:8px' }, DB.mem ? '⚠ 이 브라우저에서는 저장소를 쓸 수 없어 창을 닫으면 기록이 사라져요. (' + DB.openErr + ')' : '기록은 이 기기의 브라우저 저장소(IndexedDB)에 먼저 저장돼요. 인터넷 없이도 동작해요.')));
   const ver = h('span', null, BUILD);
@@ -231,32 +236,82 @@ function exportData() {
 }
 function applyTheme() { const t = localStorage.getItem('dl.theme') || 'auto'; if (t === 'auto') document.documentElement.removeAttribute('data-theme'); else document.documentElement.setAttribute('data-theme', t); }
 
-/* ---------- 기본 틀(seed) 가져오기 ---------- */
+/* ---------- 기본 틀(seed) 가져오기 · 추천 루틴 ---------- */
 const DAYMAP = { 일: 0, 월: 1, 화: 2, 수: 3, 목: 4, 금: 5, 토: 6 };
+// 파일 없이도(아이폰 등) 바로 만드는 추천 루틴 — 일반 루틴만 담음(개인 주간 일정은 넣지 않음)
+const PRESET_ROUTINES = [
+  { kind: 'score', name: '운동', emoji: '💪', target: 10, minSets: 4, setMin: 5, acts: [{ name: '세트', unit: '세트', points: 1, strength: true }, { name: '축구', unit: '시간', points: 3, match: '축구' }, { name: '기초체력반 운영', unit: '시간', points: 1, match: '기초체력반' }] },
+  { kind: 'count', name: '기도', emoji: '🙏', period: 'day', target: 1 },
+  { kind: 'progress', name: '말씀 묵상', emoji: '📖', days: ['월', '금', '토'], perDay: 3, subjects: [{ name: '초등', total: null }, { name: '중등', total: null }, { name: '고등', total: null }] },
+  { kind: 'weight', name: '체중', emoji: '⚖️' }
+];
+let importResult = null; // 설정 화면에 마지막 가져오기 결과를 남겨 둠 {ok, text}
+function setImportResult(ok, text) { importResult = { ok, text, at: Date.now() }; toast((ok ? '' : '⚠ ') + text.split('\n')[0]); render(); }
+function readFileText(f) { // 옛 iOS Safari 는 Blob.text() 가 없어 FileReader 로 대체
+  if (f.text) return f.text();
+  return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.onerror = () => rej(r.error); r.readAsText(f); });
+}
+function routineRecord(r, ord) {
+  const d = { id: 'routine:' + uid(), type: 'routine', kind: r.kind, name: r.name, emoji: r.emoji || '', order: ord };
+  if (r.kind === 'count') Object.assign(d, { period: r.period || 'day', target: r.target || 1 });
+  if (r.kind === 'score') Object.assign(d, { target: r.target || 10, minSets: r.minSets || 0, setMin: r.setMin || 10, acts: (r.acts || []).map(a => ({ id: 'a' + uid(), name: a.name, unit: a.unit || '시간', points: a.points || 1, strength: !!a.strength, match: a.match || '' })) });
+  if (r.kind === 'progress') Object.assign(d, { days: (r.days || []).map(x => typeof x === 'number' ? x : DAYMAP[x]).filter(x => x != null), perDay: r.perDay || 3, subjects: (r.subjects || []).map(s => ({ id: 's' + uid(), name: s.name, total: s.total > 0 ? s.total : null })) });
+  return d;
+}
+function addRoutines(list) { // 이름이 같은 루틴은 건너뜀 → 여러 번 눌러도 중복 없음
+  const have = new Set(routines().map(r => r.name)); let ord = Date.now(); const added = [], skipped = [];
+  for (const r of list) { if (have.has(r.name)) { skipped.push(r.name); continue; } DB.put(routineRecord(r, ord++)); have.add(r.name); added.push(r.name); }
+  return { added, skipped };
+}
+async function addPresetRoutines() {
+  const { added, skipped } = addRoutines(PRESET_ROUTINES);
+  if (added.length) { toast('추천 루틴 ' + added.length + '개를 만들었어요 ✓' + (skipped.length ? ' (이미 있는 ' + skipped.length + '개 건너뜀)' : '')); Sync.kick(); }
+  else toast('추천 루틴이 이미 모두 있어요');
+  render();
+}
+const presetBtn = (cls = 'btn acc') => h('button', { class: cls, onclick: addPresetRoutines }, '✨ 추천 루틴 한 번에 만들기');
 async function importSeedFile(f) {
+  let txt;
+  try { txt = await readFileText(f); } catch (e) { setImportResult(false, '파일을 읽지 못했어요: ' + (e && e.message || e)); return; }
+  return importSeedText(txt, '파일 ' + (f.name || ''));
+}
+async function importSeedText(txt, src = '붙여넣기') {
   let o;
-  try { o = JSON.parse(await f.text()); } catch (e) { toast('JSON 파일을 읽을 수 없어요'); return; }
-  if (!o || o.format !== 'daylog-seed' || !Array.isArray(o.templates || []) || !Array.isArray(o.routines || [])) { toast('하루기록 기본 틀 파일이 아니에요'); return; }
+  const s = String(txt || '').replace(/^\uFEFF/, '').trim();
+  if (!s) { setImportResult(false, '내용이 비어 있어요. JSON 텍스트를 붙여넣어 주세요'); return; }
+  try { o = JSON.parse(s); } catch (e) { setImportResult(false, 'JSON 형식이 아니에요 (' + src + ')\n오류: ' + e.message + '\n중괄호 { } 전체를 빠짐없이 붙여넣었는지 확인해 주세요'); return; }
+  if (!o || typeof o !== 'object' || Array.isArray(o) || (o.format && o.format !== 'daylog-seed') || (!Array.isArray(o.templates) && !Array.isArray(o.routines))) { setImportResult(false, '하루기록 기본 틀이 아니에요 (' + src + ')\n"templates"(주간 블록) 또는 "routines"(루틴) 목록이 있어야 해요'); return; }
   const tplKey = t => [t.title, t.start, t.end, [...t.dow].sort().join('')].join('|');
   const have = new Set(items('tpl').map(tplKey)), haveR = new Set(routines().map(r => r.name));
-  const newT = [], newR = [];
+  const newT = [], newR = [], bad = []; let dupT = 0, dupR = 0;
   for (const t of o.templates || []) {
-    const dow = (t.days || []).map(d => DAYMAP[d]).filter(x => x != null); if (!t.title || !dow.length || !/^\d\d:\d\d$/.test(t.start) || !/^\d\d:\d\d$/.test(t.end)) continue;
-    const rec = { title: t.title, start: toMin(t.start), end: toMin(t.end), dow }; if (!have.has(tplKey(rec))) newT.push(rec);
+    const dow = (t.days || t.dow || []).map(d => typeof d === 'number' ? d : DAYMAP[d]).filter(x => x != null);
+    if (!t.title || !dow.length || !/^\d\d:\d\d$/.test(t.start) || !/^\d\d:\d\d$/.test(t.end)) { bad.push('블록 "' + (t.title || '제목없음') + '": 요일·시간(HH:MM) 확인'); continue; }
+    const rec = { title: t.title, start: toMin(t.start), end: toMin(t.end), dow };
+    if (rec.end <= rec.start) { bad.push('블록 "' + t.title + '": 끝 시간이 시작보다 빨라요'); continue; }
+    const k = tplKey(rec); if (have.has(k)) { dupT++; continue; } have.add(k); newT.push(rec);
   }
-  for (const r of o.routines || []) { if (r.name && ['count', 'score', 'progress', 'weight'].includes(r.kind) && !haveR.has(r.name)) newR.push(r); }
-  if (!newT.length && !newR.length) { toast('이미 모두 들어 있어요 (새로 추가할 것 없음)'); return; }
-  if (!(await askConfirm('주간 반복 블록 ' + newT.length + '개, 루틴 ' + newR.length + '개를 추가할까요?\n(이미 있는 항목은 건너뛰어요)', { ok: '추가하기' }))) return;
-  const since = todayStr(); let ord = Date.now();
+  for (const r of o.routines || []) {
+    if (!r || !r.name || !['count', 'score', 'progress', 'weight'].includes(r.kind)) { bad.push('루틴 "' + (r && r.name || '이름없음') + '": 종류(kind) 확인'); continue; }
+    if (haveR.has(r.name)) { dupR++; continue; } haveR.add(r.name); newR.push(r);
+  }
+  const skipTxt = (dupT || dupR ? '\n이미 있어서 건너뜀: 블록 ' + dupT + '개 · 루틴 ' + dupR + '개' : '') + (bad.length ? '\n형식 오류로 건너뜀 ' + bad.length + '개:\n· ' + bad.slice(0, 5).join('\n· ') : '');
+  if (!newT.length && !newR.length) { setImportResult(!bad.length, (bad.length ? '추가된 항목이 없어요' : '이미 모두 들어 있어요 (새로 추가할 것 없음)') + skipTxt); return; }
+  if (!(await askConfirm('주간 반복 블록 ' + newT.length + '개, 루틴 ' + newR.length + '개를 추가할까요?' + skipTxt, { ok: '추가하기' }))) { setImportResult(false, '가져오기를 취소했어요'); return; }
+  const since = todayStr();
   newT.forEach(t => DB.put({ id: 'tpl:' + uid(), type: 'tpl', since, ...t }));
-  newR.forEach(r => {
-    const d = { id: 'routine:' + uid(), type: 'routine', kind: r.kind, name: r.name, emoji: r.emoji || '', order: ord++ };
-    if (r.kind === 'count') Object.assign(d, { period: r.period || 'day', target: r.target || 1 });
-    if (r.kind === 'score') Object.assign(d, { target: r.target || 10, minSets: r.minSets || 0, setMin: r.setMin || 10, acts: (r.acts || []).map(a => ({ id: 'a' + uid(), name: a.name, unit: a.unit || '시간', points: a.points || 1, strength: !!a.strength, match: a.match || '' })) });
-    if (r.kind === 'progress') Object.assign(d, { days: (r.days || []).map(x => DAYMAP[x]).filter(x => x != null), perDay: r.perDay || 3, subjects: (r.subjects || []).map(s => ({ id: 's' + uid(), name: s.name, total: s.total > 0 ? s.total : null })) });
-    DB.put(d);
+  addRoutines(newR);
+  Sync.kick();
+  setImportResult(true, '가져왔어요 ✓ 블록 ' + newT.length + '개 · 루틴 ' + newR.length + '개 추가' + skipTxt);
+  return { blocks: newT.length, routines: newR.length };
+}
+function openPasteImport() {
+  openSheet('텍스트 붙여넣어 가져오기', api => {
+    const ta = h('textarea', { placeholder: '{ "format": "daylog-seed", "templates": [...], "routines": [...] }', 'aria-label': '기본 틀 JSON', style: 'min-height:200px;font-family:ui-monospace,monospace;font-size:13px', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false' });
+    api.isDirty = () => !!ta.value.trim();
+    api.body.append(h('p', { class: 'muted small', style: 'margin:0 0 8px' }, '메모·카톡 등에 있는 기본 틀 JSON 전체를 복사해서 아래 칸에 붙여넣으세요.'), ta);
+    api.foot.append(h('button', { class: 'btn acc grow', onclick: async () => { const v = ta.value; api.destroy(); await importSeedText(v, '붙여넣기'); } }, '가져오기'));
   });
-  toast('가져왔어요 ✓ 블록 ' + newT.length + '개 · 루틴 ' + newR.length + '개'); Sync.kick();
 }
 
 /* ==================== 체크 화면 (#check) ==================== */

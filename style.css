@@ -126,6 +126,7 @@ label.f>span{display:block;margin-bottom:4px}
 .empty-state .big{font-size:42px;margin-bottom:6px}
 #toast{position:fixed;left:50%;bottom:calc(var(--tabh) + var(--sab) + 14px);transform:translate(-50%,20px);background:var(--ink);color:var(--bg);padding:11px 18px;border-radius:99px;font-size:14px;font-weight:600;opacity:0;pointer-events:none;transition:.2s;z-index:90;max-width:90%;text-align:center}
 #toast.show{opacity:1;transform:translate(-50%,0)}
+.okbox{background:color-mix(in srgb,var(--acc) 12%,var(--card));border:1px solid var(--acc);border-radius:12px;padding:10px 12px;font-size:13px;margin:8px 0}
 .errbox{background:color-mix(in srgb,var(--warn) 14%,var(--card));border:1px solid var(--warn);border-radius:12px;padding:10px 12px;font-size:13px;margin:8px 0}
 svg.chart{width:100%;height:auto;display:block}
 .kv{display:flex;justify-content:space-between;gap:10px;padding:6px 0;font-size:14px}

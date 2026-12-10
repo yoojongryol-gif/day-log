@@ -1,5 +1,5 @@
 /* 하루기록 서비스워커 — network-first (항상 최신 우선, 오프라인이면 캐시). VERSION 은 app.js 의 BUILD 와 같게 유지 */
-const VERSION = 'v2026.12.10a';
+const VERSION = 'v2026.12.10b';
 const CACHE = 'daylog-' + VERSION;
 const ASSETS = ['./', 'index.html', 'style.css', 'db.js', 'sync.js', 'core.js', 'sheets.js', 'app.js', 'manifest.json', 'icon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 
