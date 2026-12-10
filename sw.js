@@ -1,5 +1,5 @@
 /* 하루기록 서비스워커 — network-first (항상 최신 우선, 오프라인이면 캐시). VERSION 은 app.js 의 BUILD 와 같게 유지 */
-const VERSION = 'v2026.12.10e';
+const VERSION = 'v2026.12.10f';
 const CACHE = 'daylog-' + VERSION;
 const ASSETS = ['./', 'index.html', 'style.css', 'db.js', 'sync.js', 'push.js', 'core.js', 'sheets.js', 'app.js', 'manifest.json', 'icon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 
@@ -40,4 +40,17 @@ self.addEventListener('notificationclick', e => {
     if (c) return c.focus().then(w => { if (w && 'navigate' in w) return w.navigate(url); });
     return self.clients.openWindow(url);
   }));
+});
+
+/* 푸시 구독이 브라우저에 의해 바뀌거나 만료되면(pushsubscriptionchange) 가능한 범위에서 다시 구독하고, 열려 있는 앱에 알림.
+   서비스워커는 로그인 정보가 없어 서버 기록을 직접 못 고치므로, 앱이 다음에 열릴 때(또는 지금 열려 있으면 바로) 새 구독을 pushsub 에 반영함 */
+self.addEventListener('pushsubscriptionchange', e => {
+  e.waitUntil((async () => {
+    try {
+      const old = e.oldSubscription, key = old && old.options && old.options.applicationServerKey;
+      if (!e.newSubscription && key) await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+    } catch (err) { }
+    const cs = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    cs.forEach(c => c.postMessage({ type: 'pushsubchange' }));
+  })());
 });

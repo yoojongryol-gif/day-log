@@ -28,14 +28,33 @@ const Push = (() => {
     let sub = await reg.pushManager.getSubscription();
     if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64(VAPID_PUBLIC) });
     const prev = DB.get(itemId());
-    DB.put({ ...(prev || {}), id: itemId(), type: 'pushsub', sub: sub.toJSON(), ua: uaShort(), on: true, deleted: false });
+    DB.put({ ...(prev || {}), id: itemId(), type: 'pushsub', sub: sub.toJSON(), ua: uaShort(), on: true, gone: false, deleted: false });
     Sync.kick();
     return sub;
   }
   async function disable() {
     try { const reg = await navigator.serviceWorker.getRegistration(); const sub = reg && await reg.pushManager.getSubscription(); if (sub) await sub.unsubscribe(); } catch (e) { }
     const prev = DB.get(itemId());
-    if (prev) { DB.put({ ...prev, on: false }); Sync.kick(); }
+    if (prev) { DB.put({ ...prev, on: false, gone: false }); Sync.kick(); }
   }
-  return { state, enable, disable, itemId, VAPID_PUBLIC };
+  /* 열 때마다: 알림을 켜 둔 기기(또는 서버가 만료로 꺼 둔 기기)인데 권한은 granted 이고 구독이 없거나 바뀌었으면 조용히 다시 구독하고 pushsub 를 갱신.
+     사용자가 직접 끈 경우(on:false, gone 아님)와 권한이 없는 경우엔 아무것도 하지 않음. 반환: 'nochange' | 'resubscribed' | 'updated' | 'skip' */
+  let ensuring = null;
+  function ensure() { return ensuring || (ensuring = ensure1().catch(() => 'skip').finally(() => { ensuring = null; })); }
+  async function ensure1() {
+    if (!supported() || Notification.permission !== 'granted') return 'skip';
+    const it = DB.get(itemId());
+    if (!it || it.deleted || !(it.on || it.gone)) return 'skip';
+    const reg = await Promise.race([navigator.serviceWorker.ready, new Promise(r => setTimeout(() => r(null), 4000))]);
+    if (!reg) return 'skip';
+    let sub = await reg.pushManager.getSubscription(), made = false;
+    if (!sub) { sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64(VAPID_PUBLIC) }); made = true; }
+    const j = sub.toJSON();
+    const same = it.on && !it.gone && it.sub && it.sub.endpoint === j.endpoint && JSON.stringify(it.sub.keys || {}) === JSON.stringify(j.keys || {});
+    if (same) return 'nochange';
+    const next = { ...it, sub: j, ua: uaShort(), on: true, gone: false, deleted: false };
+    DB.put(next); Sync.kick();
+    return made ? 'resubscribed' : 'updated';
+  }
+  return { state, enable, disable, ensure, itemId, VAPID_PUBLIC };
 })();

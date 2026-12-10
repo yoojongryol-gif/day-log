@@ -1,5 +1,5 @@
 'use strict';
-/* 화면: 오늘 / 일기(준비중) / 루틴 / 설정 / 체크(#check) */
+/* 화면: 오늘 / 일기 / 루틴 / 설정 / 체크(#check) */
 const S = { date: todayStr(), seg: 'routines' };
 const cleanups = [];
 const TABS = [['today', '☀️', '오늘'], ['journal', '📖', '일기'], ['routine', '✅', '루틴'], ['settings', '⚙️', '설정']];
@@ -142,9 +142,75 @@ function freeSeg(hour, bl) {
   return best;
 }
 
-/* ==================== 일기 (3단계) ==================== */
+/* ==================== 일기 (3단계) ====================
+   일기 아이템은 서버(22:10 자동 생성)가 동기화로 넣어 줌: {id:'diary:day:날짜'|'diary:week:월요일'|'diary:month:YYYY-MM', scope, period, text, summary, model, edited?} */
+const JSCOPES = [['day', '일간'], ['week', '주간'], ['month', '월간']];
+S.jscope = 'day'; S.jdate = todayStr();
+const monthShift = (s, n) => { const d = parseYmd(s); return ymd(new Date(d.getFullYear(), d.getMonth() + n, 1)); };
+function diaryId(scope, date) { return 'diary:' + scope + ':' + (scope === 'day' ? date : scope === 'week' ? weekStart(date) : date.slice(0, 7)); }
+function diaryOf(scope, date) { const it = DB.get(diaryId(scope, date)); return it && !it.deleted && it.type === 'diary' ? it : null; }
+function periodStart(scope, date) { return scope === 'day' ? date : scope === 'week' ? weekStart(date) : monthRange(date)[0]; }
+function journalShift(scope, date, n) { return scope === 'day' ? addDays(date, n) : scope === 'week' ? addDays(date, 7 * n) : monthShift(date, n); }
+function journalTitle(scope, date) {
+  if (scope === 'day') return fmtDateK(date);
+  if (scope === 'week') { const a = weekStart(date), b = addDays(a, 6), f = s => (parseYmd(s).getMonth() + 1) + '월 ' + parseYmd(s).getDate() + '일'; return f(a) + ' ~ ' + f(b); }
+  const d = parseYmd(date); return d.getFullYear() + '년 ' + (d.getMonth() + 1) + '월';
+}
+function journalSub(scope, date) {
+  const t = todayStr(), cur = periodStart(scope, date) === periodStart(scope, t);
+  return scope === 'day' ? (cur ? '오늘' : date < t ? '지난 날' : '다가올 날') : scope === 'week' ? (cur ? '이번 주' : date < t ? '지난 주' : '다가올 주') : (cur ? '이번 달' : date < t ? '지난 달' : '다가올 달');
+}
+function itemDateOf(it) { return it.scope === 'month' ? it.period + '-01' : it.period; }
 function viewJournal() {
-  return [h('div', { class: 'top' }, h('h1', { style: 'margin:6px 0;font-size:20px' }, '일기')), h('div', { class: 'card' }, h('div', { class: 'empty-state' }, h('div', { class: 'big' }, '🌱'), h('b', null, '준비 중이에요'), h('p', null, '지금은 시간별 기록을 차곡차곡 쌓아 두세요.\n3단계에서 쌓인 기록으로 하루·주간·월간 일기가 자동으로 만들어져요.')))];
+  const scope = S.jscope, date = S.jdate, today = todayStr();
+  const canNext = periodStart(scope, journalShift(scope, date, 1)) <= today;
+  const go = d => { S.jdate = d; render(); };
+  const top = h('div', { class: 'top' }, h('h1', { style: 'margin:6px 0 8px;font-size:20px' }, '일기'),
+    seg(JSCOPES, scope, v => { S.jscope = v; render(); }),
+    h('div', { class: 'datebar' },
+      h('button', { class: 'ib', id: 'j-prev', 'aria-label': '이전', onclick: () => go(journalShift(scope, date, -1)) }, '‹'),
+      h('div', { class: 'ttl', id: 'j-title' }, h('span', null, journalTitle(scope, date)), h('small', null, journalSub(scope, date))),
+      periodStart(scope, date) === periodStart(scope, today) ? null : h('button', { class: 'pill acc', onclick: () => go(today) }, '오늘'),
+      h('button', { class: 'ib', id: 'j-next', 'aria-label': '다음', disabled: !canNext, style: canNext ? null : 'opacity:.35', onclick: () => canNext && go(journalShift(scope, date, 1)) }, '›')));
+  const out = [top];
+  const it = diaryOf(scope, date);
+  if (it) {
+    out.push(h('div', { class: 'card', id: 'diary-card' },
+      h('div', { class: 'diary-text', id: 'diary-text' }, it.text || ''),
+      it.summary ? h('div', { class: 'diary-sum', id: 'diary-sum' }, it.summary) : null,
+      h('div', { class: 'row', style: 'margin-top:12px' }, h('span', { class: 'muted small grow' }, it.edited ? '직접 고친 일기' : (it.model && it.model !== 'none' ? 'AI가 정리한 일기' : '자동 정리')), h('button', { class: 'btn sm', id: 'diary-edit', onclick: () => openDiaryEditor(it) }, '수정'))));
+  } else {
+    const past = periodStart(scope, date) < periodStart(scope, today);
+    const WHEN = { day: '매일 22:10에', week: '일요일 22:10에 일간 일기와 함께', month: '그달 마지막 날 22:10에 일간 일기와 함께' }[scope];
+    out.push(h('div', { class: 'card', id: 'diary-empty' }, h('div', { class: 'empty-state' }, h('div', { class: 'big' }, '🌙'),
+      h('b', null, past ? '이 ' + { day: '날', week: '주', month: '달' }[scope] + '의 일기가 없어요' : '22:10에 자동으로 만들어져요'),
+      h('p', null, WHEN + ' 그날 시간 칸·루틴 기록으로 자동으로 만들어져요. 알림을 켜 두면 완성됐을 때 알려 드려요.' + (past ? '\n기록이 없어서 만들어지지 않았을 수 있어요.' : '')),
+      h('button', { class: 'btn sm', id: 'diary-write', onclick: () => openDiaryEditor(null) }, '직접 쓰기'))));
+  }
+  const list = DB.list('diary').filter(x => x.scope === scope && x.text).sort((a, b) => a.period < b.period ? 1 : -1).slice(0, 40);
+  if (list.length) {
+    out.push(h('div', { class: 'card', id: 'diary-list' }, h('h2', null, '지난 일기'), h('ul', { class: 'lst' }, list.map(x => {
+      const on = x.id === diaryId(scope, date);
+      return h('li', null, h('button', { class: 'grow', style: 'text-align:left;min-height:44px;' + (on ? 'color:var(--acc)' : ''), 'aria-current': on ? 'true' : null, onclick: () => go(itemDateOf(x)) },
+        h('b', null, journalTitle(scope, itemDateOf(x)) + (x.edited ? ' ✎' : '')), h('div', { class: 'muted small', style: 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis' }, (x.text || '').replace(/\s+/g, ' ').slice(0, 60))));
+    }))));
+  }
+  return out;
+}
+function openDiaryEditor(it) {
+  const scope = S.jscope, date = S.jdate;
+  const ta = h('textarea', { id: 'diary-ta', 'aria-label': '일기 본문', style: 'min-height:260px;line-height:1.6' }); ta.value = it ? it.text || '' : '';
+  const start = ta.value;
+  openSheet(it ? '일기 수정' : '일기 직접 쓰기', api => {
+    api.body.append(h('div', { class: 'muted small', style: 'margin:0 0 8px' }, journalTitle(scope, date) + (it ? ' · 고치면 자동 생성이 이 일기를 다시 덮어쓰지 않아요' : '')), ta);
+    api.foot.append(h('button', { class: 'btn', onclick: () => api.close() }, '취소'), h('button', { class: 'btn acc', id: 'diary-save', onclick: () => {
+      const text = ta.value.trim();
+      if (!text) { toast('내용을 적어 주세요'); return; }
+      const base = it || { id: diaryId(scope, date), type: 'diary', scope, period: scope === 'day' ? date : scope === 'week' ? weekStart(date) : date.slice(0, 7), summary: '', model: '', createdAt: Date.now() };
+      DB.put({ ...base, text, edited: true, deleted: false });
+      api.destroy(); toast('저장했어요 ✓');
+    } }, '저장'));
+  }, { isDirty: () => ta.value !== start });
 }
 
 /* ==================== 루틴 탭 ==================== */
@@ -420,6 +486,12 @@ async function boot() {
       document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => { }); });
     }).catch(() => { });
   }
+  // 알림을 켜 둔 기기의 구독이 사라졌거나 바뀌었으면 자동 재구독(로그인 직후·앱 복귀 시). SW 의 구독 변경 신호도 받음
+  let ensureT = 0;
+  const ensurePush = () => { if (Date.now() - ensureT < 30000) return; ensureT = Date.now(); Push.ensure(); };
+  Sync.onChange(() => { if (Sync.st.user && Sync.st.status === 'ok') ensurePush(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { ensureT = 0; ensurePush(); } });
+  if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.type === 'pushsubchange') { ensureT = 0; ensurePush(); } });
   Sync.init();
 }
 boot();

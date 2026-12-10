@@ -141,3 +141,7 @@ svg.chart{width:100%;height:auto;display:block}
 .tstep{display:flex;align-items:center;justify-content:space-between;gap:6px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:4px}
 .tstep button{width:52px;height:48px;border-radius:12px;background:var(--card2);font-size:24px;font-weight:700}
 .tstep b{font-size:20px;font-variant-numeric:tabular-nums}
+
+/* 일기 */
+.diary-text{white-space:pre-wrap;line-height:1.75;font-size:16px;word-break:keep-all;overflow-wrap:anywhere}
+.diary-sum{margin-top:12px;padding:9px 12px;background:var(--accSoft);border-radius:12px;font-size:14px;font-weight:600;line-height:1.5}

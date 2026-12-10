@@ -1,6 +1,6 @@
 'use strict';
 /* 공통 도구 + 데이터 계산(모델) + 시트/알림 UI 부품 */
-const BUILD = 'v2026.12.10e';
+const BUILD = 'v2026.12.10f';
 const DAY0 = 7 * 60, DAY1 = 22 * 60, HH = 64;
 const DOW = ['일', '월', '화', '수', '목', '금', '토'];
 
