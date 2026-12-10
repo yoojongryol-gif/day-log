@@ -250,21 +250,35 @@ function tplList() {
 /* ==================== 설정 ==================== */
 function viewSettings() {
   const out = [h('div', { class: 'top' }, h('h1', { style: 'margin:6px 0;font-size:20px' }, '설정'))];
+  out.push(syncCard());
+  out.push(pushCard());
   const theme = localStorage.getItem('dl.theme') || 'auto';
   out.push(h('div', { class: 'card' }, h('h2', null, '화면 색'), seg([['auto', '자동'], ['light', '밝게'], ['dark', '어둡게']], theme, v => { localStorage.setItem('dl.theme', v); applyTheme(); })));
   const file = h('input', { type: 'file', class: 'hidden', onchange: async e => { const f = e.target.files[0]; e.target.value = ''; if (f) importSeedFile(f); } }); // accept 제한 없음: iOS 파일 앱에서 .json 이 회색으로 막히는 문제 회피
   const res = importResult ? h('div', { class: importResult.ok ? 'okbox' : 'errbox', id: 'import-result', style: 'white-space:pre-line' }, importResult.text) : null;
-  out.push(h('div', { class: 'card' }, h('h2', null, '기본 틀 가져오기'),
-    h('p', { class: 'muted small', style: 'margin:0 0 10px' }, '루틴은 아래 추천 버튼으로 바로 만들 수 있어요. 주간 일정(반복 블록)은 JSON 텍스트를 붙여넣거나 파일로 불러와요. 이미 있는 항목은 건너뛰어서 여러 번 눌러도 중복되지 않아요.'),
-    presetBtn('btn acc block'),
-    h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'btn grow', onclick: openPasteImport }, '📋 텍스트 붙여넣기'), h('button', { class: 'btn grow', onclick: () => file.click() }, '📂 파일 고르기')), file, res));
-  out.push(syncCard());
-  out.push(pushCard());
-  out.push(h('div', { class: 'card' }, h('h2', null, '내 데이터'), h('button', { class: 'btn block', onclick: exportData }, '⬇ 백업 파일 내려받기 (사진 제외)'), h('div', { class: 'muted small', style: 'margin-top:8px' }, DB.mem ? '⚠ 이 브라우저에서는 저장소를 쓸 수 없어 창을 닫으면 기록이 사라져요. (' + DB.openErr + ')' : '기록은 이 기기의 브라우저 저장소(IndexedDB)에 먼저 저장돼요. 인터넷 없이도 동작해요.')));
+  const lp = h('label', { class: 'row', style: 'min-height:44px' }, h('input', { type: 'checkbox', checked: Sync.longPoll(), style: 'width:22px;height:22px;min-height:0', onchange: e => { Sync.setLongPoll(e.target.checked); toast('앱을 다시 열면 적용돼요'); } }), h('span', { class: 'small' }, '연결이 불안정하면 켜기 (롱폴링)'));
   const ver = h('span', null, BUILD);
-  out.push(h('div', { class: 'card' }, h('h2', null, '앱 정보'), h('div', { class: 'kv' }, h('span', null, '빌드'), ver), h('div', { class: 'kv' }, h('span', null, '서비스워커'), h('span', { id: 'swv' }, '확인 중…'))));
+  const more = h('details', { class: 'card more', id: 'more-card', open: !!importResult },
+    h('summary', null, '더보기', h('span', { class: 'muted small' }, '기본 틀 · 백업 · 연결 · 앱 정보')),
+    h('div', { class: 'mbody' },
+      h('h3', null, '기본 틀 가져오기'),
+      h('p', { class: 'muted small', style: 'margin:0 0 8px' }, '처음 한 번만 쓰면 돼요. 이미 있는 항목은 건너뛰어 중복되지 않아요.'),
+      presetBtn('btn acc block'),
+      h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'btn grow nowrap', onclick: openPasteImport }, '📋 텍스트 붙여넣기'), h('button', { class: 'btn grow nowrap', onclick: () => file.click() }, '📂 파일 고르기')), file, res,
+      h('h3', null, '내 데이터'),
+      h('button', { class: 'btn block', onclick: exportData }, '⬇ 백업 파일 내려받기 (사진 제외)'),
+      h('div', { class: 'muted small', style: 'margin-top:8px' }, DB.mem ? '⚠ 이 브라우저에서는 저장소를 쓸 수 없어 창을 닫으면 기록이 사라져요. (' + DB.openErr + ')' : '기록은 이 기기 브라우저 저장소(IndexedDB)에 먼저 저장돼요. 인터넷 없이도 동작해요.'),
+      h('h3', null, '연결 옵션'), lp,
+      h('h3', null, '앱 정보'),
+      h('div', { class: 'kv' }, h('span', null, '빌드 · 서비스워커'), h('span', null, ver, ' · ', h('span', { id: 'swv' }, '확인 중…')))));
+  out.push(more);
   swVersion().then(v => { const e = document.getElementById('swv'); if (e) e.textContent = v || '없음(미등록)'; });
   return out;
+}
+function agoText(t) {
+  if (!t) return '—';
+  const m = Math.max(0, Math.round((Date.now() - t) / 60000));
+  if (m < 1) return '방금'; if (m < 60) return m + '분 전'; const hh = Math.floor(m / 60); if (hh < 24) return hh + '시간 전'; return Math.floor(hh / 24) + '일 전';
 }
 function syncCard() {
   const box = h('div', { class: 'card' });
@@ -286,19 +300,19 @@ function syncCard() {
   const form = h('div', null, em, pw, msg, btn, h('p', { class: 'muted small' }, '로그인하면 폰과 노트북이 같은 기록을 공유해요. 로그인 없이도 이 기기에선 정상 동작해요.'));
   const draw = () => {
     const s = Sync.st, l = syncLabel();
-    body.replaceChildren(h('div', { class: 'kv' }, h('span', null, '상태'), h('b', { style: l.err ? 'color:var(--warn)' : '' }, l.t.replace('☁ ', ''))));
     if (s.user) {
-      body.append(h('div', { class: 'kv' }, h('span', null, '계정'), h('span', null, s.user.email)), h('div', { class: 'kv' }, h('span', null, '마지막 동기화'), h('span', null, s.last ? new Date(s.last).toLocaleTimeString('ko-KR') : '—')), h('div', { class: 'kv' }, h('span', null, '올리기 대기'), h('span', null, DB.dirtyItems().length + '건')));
+      const pend = DB.dirtyItems().length;
+      body.replaceChildren(h('div', { class: 'sumline' }, h('b', { class: 'grow', style: l.err ? 'color:var(--warn)' : '' }, '✓ ' + s.user.email), h('span', { class: 'muted small' }, '마지막 동기화 ' + agoText(s.last) + (pend ? ' · 대기 ' + pend + '건' : ''))));
       if (s.err) body.append(h('div', { class: 'errbox' }, '⚠ ' + s.err.text + (s.err.code ? ' (' + s.err.code + ')' : '')));
-      const lp = h('label', { class: 'row', style: 'min-height:44px;margin-top:6px' }, h('input', { type: 'checkbox', checked: Sync.longPoll(), style: 'width:22px;height:22px;min-height:0', onchange: e => { Sync.setLongPoll(e.target.checked); toast('앱을 다시 열면 적용돼요'); } }), h('span', { class: 'small' }, '연결이 불안정하면 켜기 (롱폴링)'));
-      body.append(lp, h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'btn grow', onclick: () => { Sync.st.err = null; Sync.now(); toast('동기화를 시도해요'); } }, '지금 동기화'), h('button', { class: 'btn danger grow', onclick: async () => { if (await askConfirm('로그아웃할까요?\n이 기기의 기록은 그대로 남고, 다른 기기와 맞추는 것만 멈춰요.', { ok: '로그아웃', danger: true })) { await Sync.signOut(); toast('로그아웃했어요'); } } }, '로그아웃')));
+      body.append(h('div', { class: 'row', style: 'margin-top:8px;justify-content:flex-end' }, h('button', { class: 'btn sm', onclick: () => { Sync.st.err = null; Sync.now(); toast('동기화를 시도해요'); } }, '지금 동기화'), h('button', { class: 'btn sm danger', onclick: async () => { if (await askConfirm('로그아웃할까요?\n이 기기의 기록은 그대로 남고, 다른 기기와 맞추는 것만 멈춰요.', { ok: '로그아웃', danger: true })) { await Sync.signOut(); toast('로그아웃했어요'); } } }, '로그아웃')));
     } else {
+      body.replaceChildren(h('div', { class: 'kv' }, h('span', null, '상태'), h('b', { style: l.err ? 'color:var(--warn)' : '' }, l.t.replace('☁ ', ''))));
       if (s.err && s.status !== 'signedout' || s.err && s.err.where === 'load') body.append(h('div', { class: 'errbox' }, '⚠ ' + s.err.text));
       if (s.status === 'loading') body.append(h('div', { class: 'muted' }, '서버에 연결하는 중…'));
       else body.append(form);
     }
   };
-  box.append(h('h2', null, '동기화 (Firebase)'), body); draw();
+  box.append(h('h2', null, '내 계정 · 동기화'), body); draw();
   cleanups.push(Sync.onChange(() => { if (!document.activeElement || !form.contains(document.activeElement)) draw(); else { const l = syncLabel(); } }));
   return box;
 }
@@ -307,20 +321,20 @@ function pushCard() {
   const body = h('div'), box = h('div', { class: 'card', id: 'push-card' }, h('h2', null, '🔔 알림'), body);
   let busy = false, err = '';
   const MSG = {
-    unsupported: '이 브라우저는 알림(웹 푸시)을 지원하지 않아요.',
-    needinstall: '아이폰은 Safari 공유 버튼 → "홈 화면에 추가"로 설치한 뒤, 홈 화면의 앱에서 켤 수 있어요. (iOS 16.4 이상)',
-    denied: '알림이 차단돼 있어요. 브라우저·기기 설정에서 이 앱의 알림을 허용한 뒤 다시 켜 주세요.',
-    loggedout: '동기화 로그인 후 켤 수 있어요. (알림 서버가 내 기록을 읽어야 해서 로그인이 필요해요)',
-    off: '꺼져 있어요. 켜면 매시 정각(07~21시)에 체크 알림, 22시에 마감 알림이 와요. 블록 시간엔 쉬어요.',
-    on: '켜져 있어요. 매시 정각 알림을 받아요. 블록 시간엔 쉬고, 22시엔 마감 알림이 와요.'
+    unsupported: '이 브라우저는 알림을 지원하지 않아요.',
+    needinstall: '아이폰은 공유 버튼 → "홈 화면에 추가" 후 앱에서 켜세요. (iOS 16.4+)',
+    denied: '차단됨 — 브라우저·기기 설정에서 허용 후 다시 켜 주세요.',
+    loggedout: '위에서 로그인하면 켤 수 있어요.',
+    off: '매시 정각 07~21시 · 22시 마감 · 블록 시간엔 쉼',
+    on: '매시 정각 07~21시 · 22시 마감 · 블록 시간엔 쉼'
   };
   const LABEL = { unsupported: '지원 안 됨', needinstall: '홈 화면 추가 필요', denied: '권한 거부됨', loggedout: '로그인 필요', off: '꺼짐', on: '켜짐' };
   async function draw() {
     const s = await Push.state();
     if (!box.isConnected && body.childNodes.length) return;
-    const kids = [h('div', { class: 'kv' }, h('span', null, '상태'), h('b', null, LABEL[s])), h('p', { class: 'muted small', style: 'margin:8px 0' }, MSG[s])];
+    const kids = [h('div', { class: 'kv' }, h('span', null, '상태'), h('b', null, LABEL[s])), h('p', { class: 'muted small', style: 'margin:4px 0 8px' }, MSG[s])];
     if (err) kids.push(h('div', { class: 'errbox' }, '⚠ ' + err));
-    if (s === 'off' || s === 'loggedout') kids.push(h('button', { class: 'btn acc block', id: 'push-on', disabled: busy || s === 'loggedout', onclick: toggle(true) }, busy ? '켜는 중…' : '이 기기 알림 켜기'));
+    if (s === 'off') kids.push(h('button', { class: 'btn acc block', id: 'push-on', disabled: busy, onclick: toggle(true) }, busy ? '켜는 중…' : '이 기기 알림 켜기'));
     if (s === 'on') kids.push(h('button', { class: 'btn danger block', id: 'push-off', disabled: busy, onclick: toggle(false) }, '이 기기 알림 끄기'));
     body.replaceChildren(...kids);
   }

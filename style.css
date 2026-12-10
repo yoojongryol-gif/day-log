@@ -145,3 +145,17 @@ svg.chart{width:100%;height:auto;display:block}
 /* 일기 */
 .diary-text{white-space:pre-wrap;line-height:1.75;font-size:16px;word-break:keep-all;overflow-wrap:anywhere}
 .diary-sum{margin-top:12px;padding:9px 12px;background:var(--accSoft);border-radius:12px;font-size:14px;font-weight:600;line-height:1.5}
+
+/* 설정: 더보기 · 요약줄 */
+.sumline{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:2px 10px;font-size:14px}
+.sumline .grow{overflow-wrap:anywhere}
+.nowrap{white-space:nowrap;padding:0 10px}
+details.more{padding:0}
+details.more>summary{list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px;min-height:48px;font-weight:700;font-size:16px}
+details.more>summary::-webkit-details-marker{display:none}
+details.more>summary::after{content:"▾";color:var(--ink2);transition:transform .15s;margin-left:auto}
+details.more[open]>summary::after{transform:rotate(180deg)}
+details.more>summary .muted{font-weight:400;order:2}
+details.more>summary::after{order:3}
+details.more .mbody{padding:0 14px 14px;border-top:1px solid var(--line)}
+details.more h3{margin:16px 0 8px;font-size:14px;color:var(--ink2)}
