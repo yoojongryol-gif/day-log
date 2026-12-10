@@ -375,7 +375,18 @@ async function boot() {
   window.addEventListener('db-write-error', () => toast('이 기기에 저장하지 못했어요: ' + DB.lastWriteErr));
   DB.onChange(() => Sync.kick());
   route();
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
+  if ('serviceWorker' in navigator) {
+    // 새 버전 자동 적용: 앱을 다시 볼 때마다 업데이트 확인, 새 SW가 제어권을 잡으면 1회 새로고침 (입력 시트가 열려 있으면 닫힐 때까지 보류)
+    const hadCtl = !!navigator.serviceWorker.controller; let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadCtl || reloaded) return; reloaded = true;
+      const go = () => { if (document.querySelector('.sheet')) return setTimeout(go, 3000); location.reload(); };
+      go();
+    });
+    navigator.serviceWorker.register('sw.js').then(reg => {
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => { }); });
+    }).catch(() => { });
+  }
   Sync.init();
 }
 boot();
