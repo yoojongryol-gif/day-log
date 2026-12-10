@@ -1,6 +1,6 @@
 'use strict';
 /* 공통 도구 + 데이터 계산(모델) + 시트/알림 UI 부품 */
-const BUILD = 'v2026.12.10b';
+const BUILD = 'v2026.12.10c';
 const DAY0 = 7 * 60, DAY1 = 22 * 60, HH = 64;
 const DOW = ['일', '월', '화', '수', '목', '금', '토'];
 
@@ -203,7 +203,24 @@ function routineSummary(r, date) {
   return { text: '', done: false };
 }
 const logDel = id => DB.del(id);
-function addLog(r, date, fields) { DB.put({ id: 'log:' + uid(), type: 'log', rid: r.id, date, ts: Date.now(), ...fields }); }
+const clampHour = x => Math.min(21, Math.max(7, x));
+const logHour = l => clampHour(l.hour != null ? l.hour : new Date(l.ts).getHours()); // hour 없는 옛 기록은 ts 시각으로 해석
+function addLog(r, date, fields, hour) {
+  const hr = clampHour(hour != null ? hour : (fields && fields.hour != null ? fields.hour : new Date().getHours()));
+  DB.put({ id: 'log:' + uid(), type: 'log', rid: r.id, date, ts: Date.now(), hour: hr, ...fields });
+}
+// 그 날 그 시간(들)의 루틴 기록 (블록 점수 반영 로그 제외)
+function hourLogs(r, date, hours) { return logsOf(r.id).filter(l => l.date === date && !l.blockId && hours.includes(logHour(l))); }
+function hourBadge(date, hours) {
+  const out = [];
+  for (const r of routines()) {
+    if (r.kind === 'weight') continue;
+    const ls = hourLogs(r, date, hours); if (!ls.length) continue;
+    const n = r.kind === 'score' ? ls.length : r.kind === 'progress' ? ls.reduce((s, l) => s + (l.lessons || 0), 0) : ls.filter(l => !l.partial).length || ls.length;
+    out.push((r.emoji || r.name[0]) + (n > 1 ? '×' + n : ''));
+  }
+  return out.join(' ');
+}
 
 /* ---------- 체중 그래프 (라이브러리 없이 SVG) ---------- */
 function weightChart(date) {

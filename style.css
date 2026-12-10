@@ -134,3 +134,10 @@ svg.chart{width:100%;height:auto;display:block}
 .viewer{position:fixed;inset:0;z-index:80;background:rgba(0,0,0,.9);display:flex;align-items:center;justify-content:center}
 .viewer img{max-width:100%;max-height:100%}
 .viewer button{position:absolute;top:calc(var(--sat) + 10px);right:12px;width:46px;height:46px;border-radius:50%;background:rgba(255,255,255,.2);color:#fff;font-size:22px}
+
+.tl .cell.chk{color:var(--ink);background:var(--accSoft);border:1px solid transparent}
+.tl .cell .bd{font-size:14px;font-weight:700;flex:none;white-space:nowrap}
+.hc{margin-bottom:4px}.hcr{margin-bottom:12px}.btn.big{min-height:52px;font-size:18px}
+.tstep{display:flex;align-items:center;justify-content:space-between;gap:6px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:4px}
+.tstep button{width:52px;height:48px;border-radius:12px;background:var(--card2);font-size:24px;font-weight:700}
+.tstep b{font-size:20px;font-variant-numeric:tabular-nums}

@@ -108,8 +108,12 @@ function timelineCard(date, blocks) {
     const seg = freeSeg(hr, blocks); if (!seg) continue;
     const it = DB.get(entryId(date, hr)), has = it && !it.deleted && (it.line || it.text || (it.photos || []).length);
     const top = (seg[0] - DAY0) / 60 * HH + 2, ht = (seg[1] - seg[0]) / 60 * HH - 4;
-    tl.append(h('button', { class: 'cell ' + (has ? 'has' : 'empty'), style: 'top:' + top + 'px;height:' + ht + 'px', 'aria-label': hr + '시 칸 기록', onclick: () => openEntry({ kind: 'entry', date, hour: hr }) },
-      h('span', { class: 't' }, has ? (it.line || it.text.slice(0, 40) || '사진') : '＋ 기록'), it && it.text ? h('span', { class: 'ic' }, '📝') : null, it && (it.photos || []).length ? h('span', { class: 'ic' }, '📷' + it.photos.length) : null));
+    const bd = hourBadge(date, [hr]), has2 = has || bd;
+    let lp = 0, lpDone = false; const cell = h('button', { class: 'cell ' + (has ? 'has' : bd ? 'chk' : 'empty'), style: 'top:' + top + 'px;height:' + ht + 'px', 'aria-label': hr + '시 칸 기록' + (bd ? ' (' + bd + ')' : ''), onclick: () => { if (lpDone) { lpDone = false; return; } openEntry({ kind: 'entry', date, hour: hr }); }, oncontextmenu: e => { e.preventDefault(); } },
+      h('span', { class: 't' }, has ? (it.line || it.text.slice(0, 40) || '사진') : bd ? '' : '＋ 기록'), bd ? h('span', { class: 'bd' }, bd) : null, it && it.text ? h('span', { class: 'ic' }, '📝') : null, it && (it.photos || []).length ? h('span', { class: 'ic' }, '📷' + it.photos.length) : null);
+    cell.addEventListener('pointerdown', () => { lpDone = false; clearTimeout(lp); lp = setTimeout(() => { lpDone = true; openBlockSheet({ date, start: hr * 60, end: Math.min(DAY1, hr * 60 + 60) }); }, 600); });
+    ['pointerup', 'pointerleave', 'pointercancel', 'pointermove'].forEach(ev => cell.addEventListener(ev, () => clearTimeout(lp)));
+    tl.append(cell);
   }
   // 블록 (겹치면 옆으로 나눔)
   const lanes = []; const place = new Map();
@@ -118,12 +122,16 @@ function timelineCard(date, blocks) {
   blocks.forEach(b => {
     const l = place.get(b.id), top = (Math.max(b.start, DAY0) - DAY0) / 60 * HH + 1, ht = (Math.min(b.end, DAY1) - Math.max(b.start, DAY0)) / 60 * HH - 2;
     tl.append(h('button', { class: 'blk', style: `top:${top}px;height:${ht}px;left:calc(48px + (100% - 48px) * ${l / nl});width:calc((100% - 48px) / ${nl} - 3px)`, 'aria-label': b.title + ' ' + fmtT(b.start) + '~' + fmtT(b.end), onclick: () => openEntry({ kind: 'block', id: b.id }) },
-      h('b', null, (b.tplId ? '↻ ' : '') + b.title), h('span', { class: 'tm' }, fmtT(b.start) + '~' + fmtT(b.end) + ((b.photos || []).length ? ' 📷' + b.photos.length : '')), b.line ? h('div', { class: 'ln' }, b.line) : (b.text ? h('div', { class: 'ln' }, '📝') : null)));
+      h('b', null, (b.tplId ? '↻ ' : '') + b.title), h('span', { class: 'tm' }, fmtT(b.start) + '~' + fmtT(b.end) + ((b.photos || []).length ? ' 📷' + b.photos.length : '') + blockBadge(date, b, blocks)), b.line ? h('div', { class: 'ln' }, b.line) : (b.text ? h('div', { class: 'ln' }, '📝') : null)));
   });
   if (date === todayStr() && nowMin() >= DAY0 && nowMin() <= DAY1) tl.append(h('div', { class: 'now', style: 'top:' + ((nowMin() - DAY0) / 60 * HH) + 'px' }));
   card.append(tl);
   if (!blocks.length) card.append(h('div', { class: 'muted small', style: 'text-align:center;margin-top:6px' }, '블록이 없어요 — "+ 블록"으로 일정을 넣거나, 칸을 눌러 바로 기록하세요'));
   return card;
+}
+function blockBadge(date, b, blocks) { // 이 블록이 덮은 시간 중 빈 칸이 없는 시간의 루틴 완료 표시
+  const hs = []; for (let x = Math.floor(b.start / 60); x * 60 < b.end; x++) if (x >= 7 && x < 22 && !freeSeg(x, blocks)) hs.push(x);
+  const t = hs.length ? hourBadge(date, hs) : ''; return t ? ' ' + t : '';
 }
 function freeSeg(hour, bl) {
   const s = hour * 60, e = s + 60;
