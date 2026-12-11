@@ -9,6 +9,8 @@ let view = 'today', pendingRender = false;
 function route() {
   const hs = location.hash.replace('#', '');
   view = ['today', 'journal', 'routine', 'settings', 'check'].includes(hs) ? hs : 'today';
+  // 오늘 화면을 처음 열 때 1회: 지금 시각 칸이 보이게 (다른 날이면 기상 시각 근처)
+  if (view === 'today' && !S.didScroll && !S.scrollTo) { S.didScroll = true; S.scrollTo = { min: S.date === todayStr() ? nowMin() : wakeMinOf(S.date) }; }
   window.scrollTo(0, 0); render();
 }
 function render() {
@@ -20,7 +22,15 @@ function render() {
   app.append(...[].concat(v()), h('div', { class: 'build', id: 'build' }, '하루기록 ' + BUILD));
   renderTabs();
   window.scrollTo(0, y);
+  if (view === 'today' && S.scrollTo) { const want = S.scrollTo; S.scrollTo = null; requestAnimationFrame(() => scrollTimeline(want.min)); }
 }
+/* 시간표에서 그 분(min)이 화면 위쪽 1/3쯤 오게 스크롤 */
+function scrollTimeline(min) {
+  const tl = document.getElementById('tl'); if (!tl) return;
+  const top = tl.getBoundingClientRect().top + window.scrollY + min / 60 * HH;
+  window.scrollTo(0, Math.max(0, top - window.innerHeight / 3));
+}
+const wakeMinOf = date => awakeWindow(date)[0];
 function renderTabs() {
   const t = document.getElementById('tabs');
   t.replaceChildren(...TABS.map(([k, e, l]) => h('button', { 'aria-current': (view === k || (view === 'check' && k === 'today')) ? 'page' : null, onclick: () => { location.hash = '#' + k; } }, h('span', { class: 'e' }, e), l)));
@@ -52,12 +62,12 @@ function syncChip() {
 /* ==================== 오늘 ==================== */
 function viewToday() {
   const date = S.date, isToday = date === todayStr();
-  const dp = h('input', { type: 'date', value: date, 'aria-label': '날짜 고르기', onchange: e => { if (e.target.value) { S.date = e.target.value; render(); } } });
+  const dp = h('input', { type: 'date', value: date, 'aria-label': '날짜 고르기', onchange: e => { if (e.target.value) { goDate(e.target.value); } } });
   const top = h('div', { class: 'top' }, h('div', { class: 'datebar' },
-    h('button', { class: 'ib', 'aria-label': '이전 날', onclick: () => { S.date = addDays(S.date, -1); render(); } }, '‹'),
+    h('button', { class: 'ib', 'aria-label': '이전 날', onclick: () => goDate(addDays(S.date, -1)) }, '‹'),
     h('div', { class: 'ttl' }, h('span', null, fmtDateK(date)), h('small', null, isToday ? '오늘' : (date < todayStr() ? '지난 날 · 소급 기록 가능' : '다가올 날')), dp),
-    isToday ? null : h('button', { class: 'pill acc', onclick: () => { S.date = todayStr(); render(); } }, '오늘'),
-    h('button', { class: 'ib', 'aria-label': '다음 날', onclick: () => { S.date = addDays(S.date, 1); render(); } }, '›')), syncChip());
+    isToday ? null : h('button', { class: 'pill acc', onclick: () => goDate(todayStr()) }, '오늘'),
+    h('button', { class: 'ib', 'aria-label': '다음 날', onclick: () => goDate(addDays(S.date, 1)) }, '›')), syncChip(), isToday ? sleepBar() : null);
   const out = [top];
   const blocks = blocksFor(date), rs = routines();
   const noData = !rs.length && !items('tpl').length && !blocks.length;
@@ -68,17 +78,45 @@ function viewToday() {
   if (rs.length) out.push(h('div', { class: 'card' }, h('h2', null, '오늘의 루틴'), h('div', { class: 'chips' }, rs.map(r => { const s = routineSummary(r, date); return h('button', { class: 'chip' + (s.done ? ' done' : '') + (s.off ? ' off' : ''), onclick: () => routineSheet(r, date) }, (r.emoji || '') + ' ' + r.name + ' ', h('span', { style: 'font-weight:500' }, s.text), s.done ? ' ✅' : ''); }))));
   const wr = rs.find(r => r.kind === 'weight');
   if (wr) out.push(weightCard(date));
+  out.push(sleepCard(date));
   out.push(timelineCard(date, blocks));
   if (isToday) { const t = setInterval(() => { if (!sheets.length && view === 'today' && S.date === todayStr()) softRender(); }, 60000); cleanups.push(() => clearInterval(t)); }
   return out;
 }
+function goDate(d) { S.date = d; S.scrollTo = { min: d === todayStr() ? nowMin() : Math.max(0, wakeMinOf(d) - 30) }; render(); }
+/* 오늘 화면 상단 고정 줄: 밤엔 🌙 잘게요, 아침(잔 시각만 있음)엔 ☀️ 일어났어요 */
+function sleepBar() {
+  const a = sleepAction(); if (!a) return null;
+  const txt = a.kind === 'bed' ? '🌙 잘게요' : '☀️ 일어났어요', sub = a.kind === 'bed' ? '지금 ' + fmtClock(a.rel) + ' 취침으로 기록' : fmtClock(a.s.bed) + '에 잠 · 지금까지 ' + fmtDur(a.rel - a.s.bed);
+  return h('button', { class: 'sleepbar ' + a.kind, id: 'sleep-btn', onclick: () => sleepNow(sleepAction()) }, h('b', null, txt), h('span', null, sub));
+}
+/* 수면 카드: 어젯밤 기록 + 최근 30일 그래프 */
+function sleepCard(date) {
+  const D = addDays(date, -1), s = sleepOf(D), m = sleepMins(s);
+  const line = m ? fmtClock(s.bed) + '~' + fmtClock(s.wake) + ' · ' + fmtDur(m) : s && s.bed != null ? fmtClock(s.bed) + '에 잠 · 일어난 시각 미기록' : '기록 없음';
+  return h('div', { class: 'card', id: 'sleep-card' }, h('div', { class: 'row' }, h('h2', { style: 'margin:0;flex:1' }, '🌙 수면'), h('button', { class: 'btn sm', onclick: () => openSleepSheet(D) }, m ? '수정' : '입력')),
+    h('div', { class: 'row', style: 'margin:6px 0' }, h('span', { class: 'muted small' }, date === todayStr() ? '어젯밤' : nightLabel(D)), h('b', { id: 'sleep-last' }, line)), sleepChart(date));
+}
+/* 설정: 기본 취침 시간 (기록 없는 밤의 '예정' 표시·예산·빈 칸 계산에 씀) */
+function sleepPrefCard() {
+  const pf = prefSleep();
+  const bIn = timeStep(pf.bed, '기본 잔 시각', { step: 30, min: 18 * 60, max: 1440 + 4 * 60, fmt: m => fmtClock(m) + (m >= 1440 ? ' (다음날)' : '') });
+  const wIn = timeStep(pf.wake, '기본 일어날 시각', { step: 30, min: 3 * 60, max: 12 * 60 });
+  const info = h('div', { class: 'muted small', style: 'margin-top:6px' });
+  const show = () => { info.textContent = '잠 ' + fmtDur(1440 + +wIn.value - +bIn.value) + ' · 기록이 없는 밤은 이 시간을 흐린 "예정"으로 보여 줘요'; };
+  const save = () => { savePrefSleep(+bIn.value, +wIn.value); show(); };
+  bIn.onchange = save; wIn.onchange = save; show();
+  return h('div', { class: 'card', id: 'sleep-pref' }, h('h2', null, '🌙 기본 취침 시간'), h('div', { class: 'row' }, h('div', { class: 'f grow', style: 'margin:0' }, h('span', null, '잠'), bIn.el), h('div', { class: 'f grow', style: 'margin:0' }, h('span', null, '기상'), wIn.el)), info);
+}
 function budgetCard(date, blocks, rs) {
-  const isToday = date === todayStr(), from = isToday ? Math.min(DAY1, Math.max(DAY0, nowMin())) : DAY0;
+  // 24시간 기준: 전체 = 24h − 취침(실제 또는 기본), 남는 시간 = (지금 또는 기상)~그날 밤 취침 사이에서 블록·남은 공부 빼기
+  const isToday = date === todayStr(), [wk, bd] = awakeWindow(date), sleepMin = unionMinutes(sleepSegsFor(date), DAY0, DAY1);
+  const from = Math.min(bd, Math.max(wk, isToday ? nowMin() : wk));
   const pr = rs.find(x => x.kind === 'progress'), ps = pr ? progressStat(pr, date) : null, subMin = pr ? (pr.subMin || 60) : 0;
   const studyAll = ps && ps.isDay ? ps.perDay * subMin : 0, studyLeft = ps && ps.isDay ? Math.max(0, ps.perDay - doneSubjIds(pr, date).size) * subMin : 0;
-  const total = unionMinutes(blocks, DAY0, DAY1) + studyAll, free = Math.max(0, (DAY1 - from) - unionMinutes(blocks, from, DAY1) - studyLeft);
-  const card = h('div', { class: 'card' }, h('h2', null, '시간 예산 (07~22시)'), h('div', { class: 'budget' },
-    h('div', null, h('b', null, fmtH(total)), h('span', null, studyAll ? '블록·공부 합계' : '블록 합계'), studyAll ? h('span', { class: 'small', style: 'display:block' }, '공부 ' + fmtH(studyAll) + ' 포함') : null), h('div', null, h('b', null, fmtH(free)), h('span', null, isToday ? '남는 시간(지금부터)' : '남는 시간')), h('div', null, h('b', null, fmtH(DAY1 - DAY0)), h('span', null, '전체'))));
+  const total = unionMinutes(blocks, DAY0, DAY1) + studyAll, free = Math.max(0, (bd - from) - unionMinutes(blocks, from, bd) - studyLeft);
+  const card = h('div', { class: 'card', id: 'budget-card' }, h('h2', null, '시간 예산 (24시간)'), h('div', { class: 'budget' },
+    h('div', null, h('b', { id: 'bud-total' }, fmtH(total)), h('span', null, studyAll ? '블록·공부 합계' : '블록 합계'), studyAll ? h('span', { class: 'small', style: 'display:block' }, '공부 ' + fmtH(studyAll) + ' 포함') : null), h('div', null, h('b', { id: 'bud-free' }, fmtH(free)), h('span', null, isToday ? '남는 시간(지금부터)' : '남는 시간'), h('span', { class: 'small', style: 'display:block' }, '~' + fmtClock(bd) + ' 취침까지')), h('div', null, h('b', { id: 'bud-all' }, fmtH(DAY1 - DAY0 - sleepMin)), h('span', null, '전체'), h('span', { class: 'small', style: 'display:block' }, '취침 ' + fmtH(sleepMin) + ' 제외'))));
   const r = rs.find(x => x.kind === 'score');
   if (r) {
     const sc = scoreStat(r, date), cand = matchActBlocks(r, date).filter(c => { const l = DB.get(c.logId); return !(l && !l.deleted); });
@@ -104,10 +142,11 @@ function timelineCard(date, blocks) {
   const card = h('div', { class: 'card' });
   const hasTpl = items('tpl').some(t => t.dow.includes(dowOf(date)) && !DB.get('block:t:' + t.id + ':' + date));
   card.append(h('div', { class: 'row', style: 'margin-bottom:6px' }, h('h2', { style: 'margin:0;flex:1' }, '하루 시간표'), hasTpl ? h('button', { class: 'btn sm', onclick: () => { const n = forceApplyTemplates(date); toast(n + '개 기본 틀을 깔았어요'); } }, '기본 틀 적용') : null, h('button', { class: 'btn sm acc', onclick: () => openBlockSheet({ date }) }, '+ 블록')));
-  const tl = h('div', { class: 'tl', style: 'height:' + (15 * HH) + 'px' });
-  for (let hr = 7; hr <= 22; hr++) { const y = (hr - 7) * HH; tl.append(h('div', { class: 'hl', style: 'top:' + y + 'px' }), h('div', { class: 'ht', style: 'top:' + y + 'px' }, pad(hr))); }
-  for (let hr = 7; hr < 22; hr++) {
-    const seg = freeSeg(hr, blocks); if (!seg) continue;
+  const tl = h('div', { class: 'tl', id: 'tl', style: 'height:' + (24 * HH) + 'px' });
+  for (let hr = 0; hr <= 24; hr++) { const y = hr * HH; tl.append(h('div', { class: 'hl', style: 'top:' + y + 'px' }), h('div', { class: 'ht', style: 'top:' + y + 'px' }, pad(hr))); }
+  const sl = sleepSegsFor(date), cover = blocks.concat(sl);   // 취침 칸엔 기록 칸 대신 취침 블록
+  for (let hr = 0; hr < 24; hr++) {
+    const seg = freeSeg(hr, cover); if (!seg) continue;
     const it = DB.get(entryId(date, hr)), has = it && !it.deleted && (it.line || it.text || (it.photos || []).length);
     const top = (seg[0] - DAY0) / 60 * HH + 2, ht = (seg[1] - seg[0]) / 60 * HH - 4;
     const bd = hourBadge(date, [hr]), has2 = has || bd;
@@ -124,15 +163,23 @@ function timelineCard(date, blocks) {
   blocks.forEach(b => {
     const l = place.get(b.id), top = (Math.max(b.start, DAY0) - DAY0) / 60 * HH + 1, ht = (Math.min(b.end, DAY1) - Math.max(b.start, DAY0)) / 60 * HH - 2;
     tl.append(h('button', { class: 'blk', style: `top:${top}px;height:${ht}px;left:calc(48px + (100% - 48px) * ${l / nl});width:calc((100% - 48px) / ${nl} - 3px)`, 'aria-label': b.title + ' ' + fmtT(b.start) + '~' + fmtT(b.end), onclick: () => openEntry({ kind: 'block', id: b.id }) },
-      h('b', null, (b.tplId ? '↻ ' : '') + b.title), h('span', { class: 'tm' }, fmtT(b.start) + '~' + fmtT(b.end) + ((b.photos || []).length ? ' 📷' + b.photos.length : '') + blockBadge(date, b, blocks)), b.line ? h('div', { class: 'ln' }, b.line) : (b.text ? h('div', { class: 'ln' }, '📝') : null)));
+      h('b', null, (b.tplId ? '↻ ' : '') + b.title), h('span', { class: 'tm' }, fmtT(b.start) + '~' + fmtT(b.end) + ((b.photos || []).length ? ' 📷' + b.photos.length : '') + blockBadge(date, b, cover)), b.line ? h('div', { class: 'ln' }, b.line) : (b.text ? h('div', { class: 'ln' }, '📝') : null)));
   });
-  if (date === todayStr() && nowMin() >= DAY0 && nowMin() <= DAY1) tl.append(h('div', { class: 'now', style: 'top:' + ((nowMin() - DAY0) / 60 * HH) + 'px' }));
+  // 취침 (자정 넘으면 두 날짜에 나뉘어 표시, 기록 없으면 기본 취침 시간을 흐린 '예정'으로)
+  sl.forEach(z => {
+    const top = z.start / 60 * HH + 1, ht = Math.max(22, (z.end - z.start) / 60 * HH - 2), m = sleepMins(z.rec);
+    const lbl = z.plan ? '🌙 취침 예정 ' + fmtClock(z.start === 0 ? prefSleep().bed : z.start) + '~' + fmtClock(z.end === 1440 ? 1440 + prefSleep().wake : z.end) : z.open ? '🌙 취침 중 · ' + fmtClock(z.rec.bed) + '~' : '🌙 취침 ' + fmtDur(m);
+    const sub = (z.plan ? '눌러서 실제 시각 입력' : fmtClock(z.rec.bed) + '~' + (z.rec.wake != null ? fmtClock(z.rec.wake) : '')) + blockBadge(date, z, cover).replace(/^ /, ' · ');
+    tl.append(h('button', { class: 'blk sleep' + (z.plan ? ' plan' : ''), style: `top:${top}px;height:${ht}px;left:48px;width:calc(100% - 51px)`, 'aria-label': lbl, 'data-night': z.D, onclick: () => openSleepSheet(z.D) },
+      h('b', null, lbl), ht > 40 ? h('span', { class: 'tm' }, sub) : null));
+  });
+  if (date === todayStr()) tl.append(h('div', { class: 'now', style: 'top:' + ((nowMin() - DAY0) / 60 * HH) + 'px' }));
   card.append(tl);
   if (!blocks.length) card.append(h('div', { class: 'muted small', style: 'text-align:center;margin-top:6px' }, '블록이 없어요 — "+ 블록"으로 일정을 넣거나, 칸을 눌러 바로 기록하세요'));
   return card;
 }
 function blockBadge(date, b, blocks) { // 이 블록이 덮은 시간 중 빈 칸이 없는 시간의 루틴 완료 표시
-  const hs = []; for (let x = Math.floor(b.start / 60); x * 60 < b.end; x++) if (x >= 7 && x < 22 && !freeSeg(x, blocks)) hs.push(x);
+  const hs = []; for (let x = Math.floor(b.start / 60); x * 60 < b.end; x++) if (x >= 0 && x < 24 && !freeSeg(x, blocks)) hs.push(x);
   const t = hs.length ? hourBadge(date, hs) : ''; return t ? ' ' + t : '';
 }
 function freeSeg(hour, bl) {
@@ -145,7 +192,7 @@ function freeSeg(hour, bl) {
 }
 
 /* ==================== 일기 (3단계) ====================
-   일기 아이템은 서버(22:10 자동 생성)가 동기화로 넣어 줌: {id:'diary:day:날짜'|'diary:week:월요일'|'diary:month:YYYY-MM', scope, period, text, summary, model, edited?} */
+   일기 아이템은 서버(03:00 전날 일기 자동 생성)가 동기화로 넣어 줌: {id:'diary:day:날짜'|'diary:week:월요일'|'diary:month:YYYY-MM', scope, period, text, summary, model, edited?} */
 const JSCOPES = [['day', '일간'], ['week', '주간'], ['month', '월간']];
 S.jscope = 'day'; S.jdate = todayStr();
 const monthShift = (s, n) => { const d = parseYmd(s); return ymd(new Date(d.getFullYear(), d.getMonth() + n, 1)); };
@@ -183,10 +230,10 @@ function viewJournal() {
       h('div', { class: 'row', style: 'margin-top:12px' }, h('span', { class: 'muted small grow' }, it.edited ? '직접 고친 일기' : (it.model && it.model !== 'none' ? 'AI가 정리한 일기' : '자동 정리')), h('button', { class: 'btn sm', id: 'diary-edit', onclick: () => openDiaryEditor(it) }, '수정'))));
   } else {
     const past = periodStart(scope, date) < periodStart(scope, today);
-    const WHEN = { day: '매일 22:10에', week: '일요일 22:10에 일간 일기와 함께', month: '그달 마지막 날 22:10에 일간 일기와 함께' }[scope];
+    const WHEN = { day: '다음날 새벽 03:00에', week: '월요일 새벽 03:00에 지난주(월~일) 일기로', month: '다음 달 1일 새벽 03:00에 지난달 일기로' }[scope];
     out.push(h('div', { class: 'card', id: 'diary-empty' }, h('div', { class: 'empty-state' }, h('div', { class: 'big' }, '🌙'),
-      h('b', null, past ? '이 ' + { day: '날', week: '주', month: '달' }[scope] + '의 일기가 없어요' : '22:10에 자동으로 만들어져요'),
-      h('p', null, WHEN + ' 그날 시간 칸·루틴 기록으로 자동으로 만들어져요. 알림을 켜 두면 완성됐을 때 알려 드려요.' + (past ? '\n기록이 없어서 만들어지지 않았을 수 있어요.' : '')),
+      h('b', null, past ? '이 ' + { day: '날', week: '주', month: '달' }[scope] + '의 일기가 없어요' : '새벽 03:00에 자동으로 만들어져요'),
+      h('p', null, WHEN + ' 시간 칸·루틴·수면 기록으로 자동으로 만들어져요. 알림을 켜 두면 그날 첫 알림에 "어제 일기가 나왔어요"가 붙어요.' + (past ? '\n기록이 없어서 만들어지지 않았을 수 있어요.' : '')),
       h('button', { class: 'btn sm', id: 'diary-write', onclick: () => openDiaryEditor(null) }, '직접 쓰기'))));
   }
   const list = DB.list('diary').filter(x => x.scope === scope && x.text).sort((a, b) => a.period < b.period ? 1 : -1).slice(0, 40);
@@ -253,6 +300,7 @@ function tplList() {
 function viewSettings() {
   const out = [h('div', { class: 'top' }, h('h1', { style: 'margin:6px 0;font-size:20px' }, '설정'))];
   out.push(syncCard());
+  out.push(sleepPrefCard());
   out.push(pushCard());
   const theme = localStorage.getItem('dl.theme') || 'auto';
   out.push(h('div', { class: 'card' }, h('h2', null, '화면 색'), seg([['auto', '자동'], ['light', '밝게'], ['dark', '어둡게']], theme, v => { localStorage.setItem('dl.theme', v); applyTheme(); })));
@@ -327,8 +375,8 @@ function pushCard() {
     needinstall: '아이폰은 공유 버튼 → "홈 화면에 추가" 후 앱에서 켜세요. (iOS 16.4+)',
     denied: '차단됨 — 브라우저·기기 설정에서 허용 후 다시 켜 주세요.',
     loggedout: '위에서 로그인하면 켤 수 있어요.',
-    off: '매시 정각 07~21시 · 22시 마감 · 블록 시간엔 쉼',
-    on: '매시 정각 07~21시 · 22시 마감 · 블록 시간엔 쉼'
+    off: '깨어 있는 동안 매시 정각(기상 기록 후, 없으면 07시부터 · 🌙 잘게요 누르면 멈춤) · 23시 마감은 취침 기록 없을 때만 · 블록 시간·00~05시엔 쉼',
+    on: '깨어 있는 동안 매시 정각(기상 기록 후, 없으면 07시부터 · 🌙 잘게요 누르면 멈춤) · 23시 마감은 취침 기록 없을 때만 · 블록 시간·00~05시엔 쉼'
   };
   const LABEL = { unsupported: '지원 안 됨', needinstall: '홈 화면 추가 필요', denied: '권한 거부됨', loggedout: '로그인 필요', off: '꺼짐', on: '켜짐' };
   async function draw() {
@@ -440,7 +488,7 @@ function openPasteImport() {
 /* ==================== 체크 화면 (#check) ==================== */
 function viewCheck() {
   const date = todayStr(), now = new Date(), hr = now.getHours();
-  const prev = Math.min(21, Math.max(7, hr - 1));
+  const prev = hr === 0 ? 23 : hr - 1, pdate = hr === 0 ? addDays(date, -1) : date;   // 00시대엔 어제 23시 칸
   const out = [h('div', { class: 'top' }, h('h1', { style: 'margin:6px 0;font-size:20px' }, '⏰ ' + pad(hr) + ':' + pad(now.getMinutes()) + ' 체크'), h('div', { class: 'muted small' }, fmtDateK(date)), syncChip())];
   const rs = routines();
   if (!rs.length) out.push(h('div', { class: 'card' }, h('div', { class: 'empty-state' }, '아직 루틴이 없어요. 설정에서 기본 틀을 가져오거나 루틴 탭에서 추가하세요.')));
@@ -466,11 +514,11 @@ function viewCheck() {
     out.push(c);
   });
   // 지난 1시간
-  const tg = targetAt(date, prev), ex = getTarget(tg);
+  const tg = targetAt(pdate, prev), ex = getTarget(tg);
   const inp = h('input', { type: 'text', maxlength: '120', placeholder: '한 줄로 (예: 주간보고 정리)', value: ex && ex.line || '', 'aria-label': '지난 1시간 한 일' });
   const doSave = () => {
     const v = inp.value.trim(); if (!v) { toast('한 줄을 적어 주세요'); return; }
-    const cur = getTarget(tg) || { id: entryId(date, prev), type: 'entry', date, hour: prev, text: '', photos: [] };
+    const cur = getTarget(tg) || { id: entryId(pdate, prev), type: 'entry', date: pdate, hour: prev, text: '', photos: [] };
     cur.line = v; DB.put(cur); Sync.kick(); toast('저장했어요 ✓'); status.textContent = '✓ ' + pad(prev) + '시 칸에 저장됨';
   };
   const status = h('div', { class: 'muted small', style: 'margin-top:6px;font-weight:600' }, S.chkSaved === prev ? '✓ ' + pad(prev) + '시 칸에 저장됐어요 (고치면 덮어써요)' : (ex && ex.line ? '이미 적은 내용이 있어요 — 고치면 덮어써요' : ''));

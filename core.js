@@ -1,7 +1,7 @@
 'use strict';
 /* 공통 도구 + 데이터 계산(모델) + 시트/알림 UI 부품 */
-const BUILD = 'v2026.12.11c';
-const DAY0 = 7 * 60, DAY1 = 22 * 60, HH = 64;
+const BUILD = 'v2026.12.11d';
+const DAY0 = 0, DAY1 = 24 * 60, HH = 64;   // 24시간 시간표 (00:00~24:00)
 const DOW = ['일', '월', '화', '수', '목', '금', '토'];
 
 /* ---------- 날짜·시간 ---------- */
@@ -204,7 +204,7 @@ function routineSummary(r, date) {
   return { text: '', done: false };
 }
 const logDel = id => DB.del(id);
-const clampHour = x => Math.min(21, Math.max(7, x));
+const clampHour = x => Math.min(23, Math.max(0, x));
 const logHour = l => clampHour(l.hour != null ? l.hour : new Date(l.ts).getHours()); // hour 없는 옛 기록은 ts 시각으로 해석
 function addLog(r, date, fields, hour) {
   const hr = clampHour(hour != null ? hour : (fields && fields.hour != null ? fields.hour : new Date().getHours()));
@@ -231,6 +231,61 @@ function hourBadge(date, hours) { // 시간표 칸 배지: 진도형=과목 이�
     }
   }
   return out.join(' ');
+}
+
+/* ---------- 취침 ----------
+   sleep 아이템 {id:'sleep:'+D, type:'sleep', date:D, bed, wake} — D = "그날 밤" 날짜, 분은 D 00:00 기준
+   (23:40=1420, 다음날 01:10=1510, 다음날 06:50=1850). 기본 취침 시간 = 'pref:sleep' {bed, wake(다음날 시계 분)} */
+const PREF_SLEEP0 = { bed: 23 * 60, wake: 6 * 60 + 30 };
+function prefSleep() { const p = DB.get('pref:sleep'); return { bed: p && !p.deleted && p.bed != null ? p.bed : PREF_SLEEP0.bed, wake: p && !p.deleted && p.wake != null ? p.wake : PREF_SLEEP0.wake }; }
+function savePrefSleep(bed, wake) { const p = DB.get('pref:sleep') || { id: 'pref:sleep', type: 'pref' }; p.bed = bed; p.wake = wake; delete p.deleted; DB.put(p); }
+const sleepOf = D => { const s = DB.get('sleep:' + D); return s && !s.deleted && s.type === 'sleep' ? s : null; };
+const fmtClock = m => fmtT(((m % 1440) + 1440) % 1440);   // 1510 → 01:10
+const fmtDur = m => Math.floor(m / 60) + '시간' + (m % 60 ? ' ' + (m % 60) + '분' : '');
+const sleepMins = s => s && s.bed != null && s.wake != null && s.wake > s.bed ? s.wake - s.bed : null;
+/* 그 날 시간표 위 취침 구간: 오늘 밤(D=date) bed~24:00, 지난밤(D=date-1) 00:00~wake. 기록 없으면 기본 취침 시간을 '예정'(plan)으로 */
+function sleepSegsFor(date) {
+  const pf = prefSleep(), out = [];
+  const prevD = addDays(date, -1), prev = sleepOf(prevD), cur = sleepOf(date);
+  if (prev && prev.bed != null) {
+    const s = Math.max(0, prev.bed - 1440), e = prev.wake != null ? prev.wake - 1440 : pf.wake;
+    if (e > s) out.push({ D: prevD, start: s, end: Math.min(1440, e), plan: false, open: prev.wake == null, rec: prev });
+  } else { const s = Math.max(0, pf.bed - 1440); if (pf.wake > s) out.push({ D: prevD, start: s, end: pf.wake, plan: true }); }
+  if (cur && cur.bed != null) { if (cur.bed < 1440) out.push({ D: date, start: cur.bed, end: cur.wake != null ? Math.min(1440, cur.wake) : 1440, plan: false, open: cur.wake == null, rec: cur }); }
+  else if (pf.bed < 1440) out.push({ D: date, start: pf.bed, end: 1440, plan: true });
+  return out.filter(x => x.end > x.start);
+}
+/* 그 날 깨어 있는 시간 [기상, 취침) — 기록 우선, 없으면 기본 취침 시간. 취침이 자정 넘으면 1440+ */
+function awakeWindow(date) {
+  const pf = prefSleep(), prev = sleepOf(addDays(date, -1)), cur = sleepOf(date);
+  const w = prev && prev.bed != null && prev.wake != null && prev.wake > 1440 ? prev.wake - 1440 : pf.wake;
+  const b = cur && cur.bed != null ? cur.bed : pf.bed;
+  return [w, Math.max(w, b)];
+}
+/* 빈 칸 = 깨어 있던 시간(1시간 중 30분 넘게) 중 블록 아님 & 기록·루틴 로그 없는 칸 (서버 logic.emptySlots 와 같은 규칙) */
+function emptyHours(date) {
+  const [w, b] = awakeWindow(date), bl = blocksFor(date), out = [];
+  const ent = new Set(items('entry').filter(e => e.date === date && (e.line || e.text || (e.photos || []).length)).map(e => e.hour));
+  const lh = new Set(items('log').filter(l => l.date === date && !l.blockId).map(logHour));
+  for (let x = 0; x < 24; x++) {
+    if (Math.min(b, x * 60 + 60) - Math.max(w, x * 60) <= 30) continue;
+    if (bl.some(k => k.start <= x * 60 && k.end > x * 60)) continue;
+    if (ent.has(x) || lh.has(x)) continue;
+    out.push(x);
+  }
+  return out;
+}
+/* 지금 누를 버튼: 열린 취침(잔 시각만 있고 16시간 안) → 일어났어요, 밤(18시~06시)이고 그날 밤 기록 없음 → 잘게요 */
+function sleepAction() {
+  const t = todayStr(), nm = nowMin();
+  for (const D of [t, addDays(t, -1)]) {
+    const s = sleepOf(D); if (!s || s.bed == null || s.wake != null) continue;
+    const rel = (D === t ? 0 : 1440) + nm;
+    if (rel > s.bed && rel - s.bed < 16 * 60) return { kind: 'wake', D, s, rel };
+  }
+  const night = nm < 6 * 60 ? addDays(t, -1) : t, s = sleepOf(night);
+  if ((nm >= 18 * 60 || nm < 6 * 60) && !(s && s.bed != null)) return { kind: 'bed', D: night, rel: (night === t ? 0 : 1440) + nm };
+  return null;
 }
 
 /* ---------- 체중 그래프 (라이브러리 없이 SVG) ---------- */
@@ -261,5 +316,33 @@ function weightChart(date) {
   for (let k = 1; k < pts.length; k++) { const a = pts[k - 1], b = pts[k], gap = b.i - a.i > 1; svg.append(svgEl('line', { x1: X(a.i), y1: Y(a.kg), x2: X(b.i), y2: Y(b.kg), stroke: 'var(--acc)', 'stroke-width': gap ? 1.5 : 2.5, ...(gap ? { 'stroke-dasharray': '3 4' } : {}), 'stroke-linecap': 'round', opacity: gap ? .6 : 1 })); }
   pts.forEach(p => svg.append(svgEl('circle', { cx: X(p.i), cy: Y(p.kg), r: 3.5, fill: 'var(--acc)' })));
   const last = pts[pts.length - 1], lt = svgEl('text', { x: last.i > 25 ? X(last.i) - 8 : X(last.i), y: last.i > 25 ? Y(last.kg) + 4 : Y(last.kg) - 8, 'text-anchor': last.i > 25 ? 'end' : 'middle', fill: 'var(--ink)', 'font-size': 10, 'font-weight': 700 }); lt.textContent = last.kg; svg.append(lt);
+  return svg;
+}
+
+/* ---------- 수면 그래프: 최근 30일 밤(그 날 밤 → 다음날 아침) 수면 시간. 날짜 줄 ●기록/○빠짐(누르면 그 밤 입력) ---------- */
+function sleepChart(date) {
+  const from = addDays(date, -30), pts = [], today = todayStr();
+  for (let i = 0; i < 30; i++) { const D = addDays(from, i), m = sleepMins(sleepOf(D)); if (m) pts.push({ i, v: m / 60, D }); }
+  const W = 320, Hh = 136, pl = 30, pr = 10, pt = 14, rowY = Hh - 26;
+  const svg = svgEl('svg', { viewBox: `0 0 ${W} ${Hh}`, class: 'chart', role: 'img', 'aria-label': '최근 30일 수면 시간 (날짜별)' });
+  const X = i => pl + (W - pl - pr) * i / 29;
+  const has = new Set(pts.map(p => p.i));
+  for (let i = 0; i < 30; i++) {
+    const D = addDays(from, i), on = has.has(i), future = D >= today;
+    svg.append(svgEl('circle', { cx: X(i), cy: rowY, r: on ? 3 : 2.6, fill: on ? 'var(--acc)' : 'none', stroke: on ? 'none' : 'var(--ink2)', 'stroke-width': 1, opacity: future ? .3 : on ? 1 : .55 }));
+    if (!on && !future && typeof openSleepSheet === 'function') {
+      const hit = svgEl('rect', { x: X(i) - 5.5, y: rowY - 12, width: 11, height: 24, fill: 'transparent', style: 'cursor:pointer', class: 'sleep-miss', 'data-d': D });
+      const tt = svgEl('title', {}); tt.textContent = D.slice(5).replace('-', '/') + ' 밤 수면 입력'; hit.append(tt);
+      hit.addEventListener('click', () => openSleepSheet(D)); svg.append(hit);
+    }
+  }
+  [0, 7, 14, 21, 29].forEach(i => { const d = addDays(from, i), t = svgEl('text', { x: X(i), y: Hh - 6, 'text-anchor': i === 0 ? 'start' : i === 29 ? 'end' : 'middle', fill: 'var(--ink2)', 'font-size': 10 }); t.textContent = d.slice(5).replace('-', '/'); svg.append(t); });
+  if (!pts.length) { const t = svgEl('text', { x: W / 2, y: (pt + rowY) / 2, 'text-anchor': 'middle', fill: 'var(--ink2)', 'font-size': 12 }); t.textContent = '🌙 잘게요 · ☀️ 일어났어요를 누르면 쌓여요'; svg.append(t); return svg; }
+  let mn = Math.min(5, ...pts.map(p => p.v)), mx = Math.max(9, ...pts.map(p => p.v));
+  const Y = v => pt + (rowY - 16 - pt) * (1 - (v - mn) / (mx - mn));
+  [mn, 7, mx].forEach(v => { svg.append(svgEl('line', { x1: pl, x2: W - pr, y1: Y(v), y2: Y(v), stroke: 'var(--line)', 'stroke-width': 1, ...(v === 7 ? { 'stroke-dasharray': '2 3' } : {}) })); const t = svgEl('text', { x: pl - 4, y: Y(v) + 4, 'text-anchor': 'end', fill: 'var(--ink2)', 'font-size': 10 }); t.textContent = round1(v) + 'h'; svg.append(t); });
+  for (let k = 1; k < pts.length; k++) { const a = pts[k - 1], b = pts[k], gap = b.i - a.i > 1; svg.append(svgEl('line', { x1: X(a.i), y1: Y(a.v), x2: X(b.i), y2: Y(b.v), stroke: 'var(--acc)', 'stroke-width': gap ? 1.5 : 2.5, ...(gap ? { 'stroke-dasharray': '3 4' } : {}), 'stroke-linecap': 'round', opacity: gap ? .6 : 1 })); }
+  pts.forEach(p => { const c = svgEl('circle', { cx: X(p.i), cy: Y(p.v), r: 3.5, fill: 'var(--acc)', style: 'cursor:pointer' }); if (typeof openSleepSheet === 'function') c.addEventListener('click', () => openSleepSheet(p.D)); svg.append(c); });
+  const last = pts[pts.length - 1], lt = svgEl('text', { x: last.i > 25 ? X(last.i) - 8 : X(last.i), y: last.i > 25 ? Y(last.v) + 4 : Y(last.v) - 8, 'text-anchor': last.i > 25 ? 'end' : 'middle', fill: 'var(--ink)', 'font-size': 10, 'font-weight': 700 }); lt.textContent = fmtDur(Math.round(last.v * 60)); svg.append(lt);
   return svg;
 }

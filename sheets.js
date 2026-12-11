@@ -12,12 +12,13 @@ function timeSelect(val, label) {
   for (let m = DAY0; m <= DAY1; m += 30) s.append(h('option', { value: String(m) }, fmtT(m)));
   s.value = String(val); return s;
 }
-function timeStep(val, label) { // 큰 −/+ 버튼식 30분 단위 시간 선택 (select 대체)
+function timeStep(val, label, { step: st = 30, min = DAY0, max = DAY1, fmt = fmtT } = {}) { // 큰 −/+ 버튼식 시간 선택 (기본 30분 단위)
   let v = val; const out = h('b', { class: 'tstep-v', 'aria-label': label + ' 시간', role: 'status' });
-  const draw = () => { out.textContent = fmtT(v); };
-  const step = d => { v = Math.min(DAY1, Math.max(DAY0, v + d)); draw(); api.onchange && api.onchange(v); };
-  const api = { get value() { return String(v); }, set(x) { v = Math.min(DAY1, Math.max(DAY0, x)); draw(); }, onchange: null,
-    el: h('div', { class: 'tstep' }, h('button', { type: 'button', 'aria-label': label + ' 30분 앞으로', onclick: () => step(-30) }, '−'), out, h('button', { type: 'button', 'aria-label': label + ' 30분 뒤로', onclick: () => step(30) }, '+')) };
+  const lim = x => Math.min(api.max, Math.max(api.min, x));
+  const draw = () => { out.textContent = fmt(v); };
+  const step = d => { v = lim(v + d); draw(); api.onchange && api.onchange(v); };
+  const api = { min, max, get value() { return String(v); }, set(x) { v = lim(x); draw(); }, onchange: null,
+    el: h('div', { class: 'tstep' }, h('button', { type: 'button', 'aria-label': label + ' ' + st + '분 앞으로', onclick: () => step(-st) }, '−'), out, h('button', { type: 'button', 'aria-label': label + ' ' + st + '분 뒤로', onclick: () => step(st) }, '+')) };
   draw(); return api;
 }
 function seg(options, cur, on) { // options [[value,label]]
@@ -48,7 +49,7 @@ function viewPhoto(id) {
 function shiftBlock(id, dS, dE) {
   const b = DB.get(id); if (!b) return false;
   const s = b.start + dS, e = b.end + dE;
-  if (s < DAY0 || e > DAY1 || e - s < 30) { toast('07:00~22:00, 최소 30분 범위를 벗어나요'); return false; }
+  if (s < DAY0 || e > DAY1 || e - s < 30) { toast('00:00~24:00, 최소 30분 범위를 벗어나요'); return false; }
   b.start = s; b.end = e; b.ovr = true; DB.put(b); toast('이 날만 ' + fmtT(s) + '~' + fmtT(e) + '로 바꿨어요');
   return true;
 }
@@ -163,7 +164,7 @@ function openBlockSheet({ date, block, tpl, start, end }) {
     if (isNew) api.body.append(seg([['once', '이 날만'], ['weekly', '매주 반복']], 'once', v => { repeat = v; dcWrap.classList.toggle('hidden', v !== 'weekly'); }));
     if (!isTpl && block && block.tplId) api.body.append(h('div', { class: 'muted small', style: 'margin-bottom:4px' }, '매주 반복 일정이에요 — 어디에 적용할까요?'), seg([['day', '이 날만'], ['tpl', '앞으로 매주']], 'day', v => { scope = v; }));
     api.body.append(dcWrap);
-    api.body.append(h('div', { class: 'muted small' }, '30분 단위 · 07:00~22:00'));
+    api.body.append(h('div', { class: 'muted small' }, '30분 단위 · 00:00~24:00'));
     if (!isNew && (block || tpl.id)) api.foot.append(h('button', { class: 'btn danger', onclick: () => del(api) }, '삭제'));
     api.foot.append(h('button', { class: 'btn acc', onclick: () => save(api) }, '저장'));
   });
@@ -238,10 +239,10 @@ function routinePanel(r, date, ui, redraw) {
     const pick = (x, text, on, off) => h('button', { class: 'chip' + (on ? ' done' : ''), style: 'flex:none;justify-content:center' + (off ? ';opacity:.35' : ''), disabled: !!off, 'aria-pressed': on ? 'true' : 'false', onclick: () => { ui.hour = x; redraw && redraw(); } }, text);
     const sel = curHour(), strip = h('div', { style: 'display:flex;gap:6px;overflow-x:auto;padding:2px 0 6px;-webkit-overflow-scrolling:touch' });
     let selEl = null;
-    for (let x = 7; x <= 21; x++) { const el = pick(x, pad(x) + '시', x === sel, isToday && x > nowH); if (x === sel) selEl = el; strip.append(el); }
+    for (let x = 0; x <= 23; x++) { const el = pick(x, pad(x) + '시', x === sel, isToday && x > nowH); if (x === sel) selEl = el; strip.append(el); }
     const quick = isToday ? h('div', { class: 'chips', style: 'margin-bottom:6px' },
       h('button', { class: 'chip' + (ui.hour == null ? ' done' : ''), onclick: () => { ui.hour = null; redraw && redraw(); } }, '지금 ' + pad(nowH) + '시'),
-      [1, 2].filter(k => nowH - k >= 7).map(k => pick(nowH - k, k + '시간 전', ui.hour === nowH - k))) : null;
+      [1, 2].filter(k => nowH - k >= 0).map(k => pick(nowH - k, k + '시간 전', ui.hour === nowH - k))) : null;
     box.append(h('div', { class: 'f', style: 'margin-bottom:8px' }, h('span', null, '언제 했어요? (시간표 ' + pad(sel) + '시 칸에 기록돼요)'), quick, strip));
     requestAnimationFrame(() => { if (selEl) strip.scrollLeft = Math.max(0, selEl.offsetLeft - 90); });
   }
@@ -346,4 +347,50 @@ function openRoutineEditor(r, kind) {
   function subjRow(s, rm) {
     return h('div', { class: 'row', style: 'margin-bottom:8px' }, h('input', { class: 'grow', value: s.name, placeholder: '과목 (예: 초등)', 'aria-label': '과목 이름', oninput: e => { s.name = e.target.value; } }), h('input', { type: 'number', inputmode: 'numeric', min: '1', value: s.total ? String(s.total) : '', placeholder: '전체 과', style: 'width:100px', 'aria-label': '전체 과 수', oninput: e => { s.total = parseInt(e.target.value) || null; } }), h('button', { class: 'btn sm', 'aria-label': '과목 빼기', onclick: rm }, '✕'));
   }
+}
+
+/* ---------- 취침: 잘게요 / 일어났어요 / 시각 수정 시트 / 잘게요 마감 요약 ---------- */
+const nightLabel = D => { const d = parseYmd(D); return (d.getMonth() + 1) + '/' + d.getDate() + '(' + DOW[d.getDay()] + ') 밤'; };
+const clockNext = m => fmtClock(m) + (m >= 1440 ? ' (다음날)' : '');
+function sleepNow(act) {
+  if (!act) return;
+  if (act.kind === 'bed') {
+    const ex = sleepOf(act.D) || { id: 'sleep:' + act.D, type: 'sleep', date: act.D };
+    ex.bed = act.rel; ex.wake = null; delete ex.deleted; DB.put(ex); Sync.kick();
+    closingSummary(act.D, act.rel);
+  } else {
+    const s = act.s; s.wake = act.rel; DB.put(s); Sync.kick();
+    toast('☀️ ' + fmtClock(act.rel) + ' 기상 · ' + fmtDur(act.rel - s.bed) + ' 잤어요');
+  }
+}
+/* 잘게요 → 그 날 빈 칸·운동 점수 마감 요약, 지금 채울지 */
+function closingSummary(D, bed) {
+  const empty = emptyHours(D), sr = routines().find(r => r.kind === 'score'), sc = sr ? scoreStat(sr, D) : null;
+  const msg = '오늘 빈 칸 ' + empty.length + '개' + (sc ? ' · ' + (sr.name || '운동') + ' ' + fmtNum(sc.points) + '/' + sc.target + '점' : '') + (empty.length ? ' — 지금 채울까요?' : ' — 다 채웠어요 👏');
+  const choices = empty.length ? [{ label: '지금 채우기 (' + pad(empty[0]) + '시 칸부터)', acc: true }, { label: '괜찮아요, 잘게요' }] : [{ label: '잘 자요 🌙', acc: true }];
+  askChoice(msg, choices, { title: '🌙 ' + fmtClock(bed) + ' 취침 기록' }).then(i => {
+    if (empty.length && i === 0) { S.date = D; S.scrollTo = { min: empty[0] * 60 }; if (view !== 'today') location.hash = '#today'; else render(); openEntry({ kind: 'entry', date: D, hour: empty[0] }); }
+    else toast('🌙 잘 자요');
+  });
+}
+/* 그 밤(D)의 잔 시각·일어난 시각 입력 (10분 단위, 큰 −/+) */
+function openSleepSheet(D) {
+  const ex = sleepOf(D), pf = prefSleep();
+  const bed0 = ex && ex.bed != null ? ex.bed : pf.bed, wake0 = ex && ex.wake != null ? ex.wake : 1440 + pf.wake;
+  const bIn = timeStep(bed0, '잔 시각', { step: 10, min: 12 * 60, max: 1440 + 8 * 60, fmt: clockNext });
+  const wIn = timeStep(Math.max(wake0, bed0 + 30), '일어난 시각', { step: 10, min: bed0 + 10, max: bed0 + 18 * 60, fmt: clockNext });
+  const dur = h('div', { class: 'muted', style: 'text-align:center;margin:4px 0 10px;font-weight:600' });
+  const upd = () => { const b = +bIn.value; wIn.min = b + 10; wIn.max = b + 18 * 60; wIn.set(+wIn.value); dur.textContent = '🌙 ' + fmtDur(+wIn.value - b) + ' 잠'; };
+  bIn.onchange = upd; wIn.onchange = upd;
+  openSheet('🌙 취침 · ' + nightLabel(D), api => {
+    api.body.append(h('div', { class: 'f' }, h('span', null, '잔 시각'), bIn.el), h('div', { class: 'f' }, h('span', null, '일어난 시각'), wIn.el), dur,
+      h('div', { class: 'muted small' }, '10분 단위 · ' + (ex ? '기록을 고쳐요' : '기록이 없어서 기본 취침 시간으로 채워 뒀어요')));
+    upd();
+    if (ex) api.foot.append(h('button', { class: 'btn danger', onclick: async () => { if (await askConfirm('이 밤 취침 기록을 지울까요?', { ok: '지우기', danger: true })) { DB.del(ex.id); api.destroy(); toast('지웠어요'); } } }, '삭제'));
+    api.foot.append(h('button', { class: 'btn acc', onclick: () => {
+      const it = sleepOf(D) || { id: 'sleep:' + D, type: 'sleep', date: D };
+      it.bed = +bIn.value; it.wake = +wIn.value; delete it.deleted; DB.put(it); Sync.kick(); api.destroy();
+      toast('🌙 ' + fmtClock(it.bed) + '~' + fmtClock(it.wake) + ' · ' + fmtDur(it.wake - it.bed) + ' 저장했어요');
+    } }, '저장'));
+  });
 }

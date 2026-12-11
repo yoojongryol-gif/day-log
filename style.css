@@ -159,3 +159,13 @@ details.more>summary .muted{font-weight:400;order:2}
 details.more>summary::after{order:3}
 details.more .mbody{padding:0 14px 14px;border-top:1px solid var(--line)}
 details.more h3{margin:16px 0 8px;font-size:14px;color:var(--ink2)}
+/* 취침 (v2026.12.11d) */
+.tl .blk.sleep{background:#e9e6f5;border-left-color:#6b62b0;color:#2f2a55;z-index:1}
+.tl .blk.sleep.plan{background:transparent;border:1px dashed #8d86c4;border-left:5px solid rgba(107,98,176,.45);opacity:.7}
+[data-theme=dark] .tl .blk.sleep{background:#2c2945;color:#dcd8ff}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .tl .blk.sleep{background:#2c2945;color:#dcd8ff}}
+.sleepbar{display:flex;align-items:center;gap:10px;width:100%;margin-top:8px;min-height:52px;padding:8px 14px;border-radius:14px;text-align:left;font-size:15px}
+.sleepbar b{font-size:18px;white-space:nowrap}
+.sleepbar span{font-size:13px;opacity:.85}
+.sleepbar.bed{background:#2f2a55;color:#fff}
+.sleepbar.wake{background:#ffe9b0;color:#5a3d00}
