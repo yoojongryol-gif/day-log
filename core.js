@@ -1,6 +1,6 @@
 'use strict';
 /* 공통 도구 + 데이터 계산(모델) + 시트/알림 UI 부품 */
-const BUILD = 'v2026.12.11b';
+const BUILD = 'v2026.12.11c';
 const DAY0 = 7 * 60, DAY1 = 22 * 60, HH = 64;
 const DOW = ['일', '월', '화', '수', '목', '금', '토'];
 
@@ -194,11 +194,12 @@ function progressStat(r, date) {
   });
   return { isDay, todayLessons, perDay: r.perDay || 3, subs, ok: todayLessons >= (r.perDay || 3), logs: day };
 }
+const doneSubjIds = (r, date) => new Set(logsOf(r.id).filter(l => l.date === date && l.sid).map(l => l.sid));
 const weightOf = date => DB.get('weight:' + date);
 function routineSummary(r, date) {
   if (r.kind === 'count') { const s = countStat(r, date); const per = { day: '', week: '주 ', month: '월 ' }[r.period]; return { text: per + s.done + '/' + s.target + (s.partial ? ' (일부 ' + s.partial + ')' : ''), done: s.ok }; }
   if (r.kind === 'score') { const s = scoreStat(r, date); return { text: fmtNum(s.points) + '/' + s.target + '점', done: s.ok }; }
-  if (r.kind === 'progress') { const s = progressStat(r, date); return s.isDay ? { text: s.todayLessons + '/' + s.perDay + '과', done: s.ok } : { text: '쉬는 날', done: false, off: true }; }
+  if (r.kind === 'progress') { const s = progressStat(r, date); const doneIds = doneSubjIds(r, date); const t = (r.subjects || []).map(x => x.name + (doneIds.has(x.id) ? '✓' : '')).join(' '); return s.isDay ? { text: t, done: s.ok } : { text: doneIds.size ? t : '쉬는 날', done: false, off: !doneIds.size }; }
   if (r.kind === 'weight') { const w = weightOf(date); return w && !w.deleted ? { text: w.kg + 'kg', done: true } : { text: '미기록', done: false }; }
   return { text: '', done: false };
 }
@@ -211,13 +212,23 @@ function addLog(r, date, fields, hour) {
 }
 // 그 날 그 시간(들)의 루틴 기록 (블록 점수 반영 로그 제외)
 function hourLogs(r, date, hours) { return logsOf(r.id).filter(l => l.date === date && !l.blockId && hours.includes(logHour(l))); }
-function hourBadge(date, hours) {
+function hourBadge(date, hours) { // 시간표 칸 배지: 진도형=과목 이름, 점수형=세트 ×n·활동 이름, 횟수형=루틴 이름
   const out = [];
   for (const r of routines()) {
     if (r.kind === 'weight') continue;
     const ls = hourLogs(r, date, hours); if (!ls.length) continue;
-    const n = r.kind === 'score' ? ls.length : r.kind === 'progress' ? ls.reduce((s, l) => s + (l.lessons || 0), 0) : ls.filter(l => !l.partial).length || ls.length;
-    out.push((r.emoji || r.name[0]) + (n > 1 ? '×' + n : ''));
+    const em = r.emoji || r.name[0];
+    if (r.kind === 'progress') {
+      const names = [...new Set(ls.map(l => { const s = (r.subjects || []).find(x => x.id === l.sid); return s ? s.name : ''; }).filter(Boolean))];
+      out.push(em + (names.length ? names.join('·') : r.name));
+    } else if (r.kind === 'score') {
+      const sets = ls.filter(l => { const a = actOf(r, l.aid); return !a || a.strength; }).length;
+      const others = [...new Set(ls.map(l => actOf(r, l.aid)).filter(a => a && !a.strength).map(a => a.name.split(' ')[0].slice(0, 4)))];
+      out.push(em + others.join('·') + (sets ? '×' + sets : ''));
+    } else {
+      const n = ls.filter(l => !l.partial).length || ls.length;
+      out.push(em + r.name + (n > 1 ? '×' + n : ''));
+    }
   }
   return out.join(' ');
 }

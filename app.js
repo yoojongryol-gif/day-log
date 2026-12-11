@@ -74,9 +74,11 @@ function viewToday() {
 }
 function budgetCard(date, blocks, rs) {
   const isToday = date === todayStr(), from = isToday ? Math.min(DAY1, Math.max(DAY0, nowMin())) : DAY0;
-  const total = unionMinutes(blocks, DAY0, DAY1), free = (DAY1 - from) - unionMinutes(blocks, from, DAY1);
+  const pr = rs.find(x => x.kind === 'progress'), ps = pr ? progressStat(pr, date) : null, subMin = pr ? (pr.subMin || 60) : 0;
+  const studyAll = ps && ps.isDay ? ps.perDay * subMin : 0, studyLeft = ps && ps.isDay ? Math.max(0, ps.perDay - doneSubjIds(pr, date).size) * subMin : 0;
+  const total = unionMinutes(blocks, DAY0, DAY1) + studyAll, free = Math.max(0, (DAY1 - from) - unionMinutes(blocks, from, DAY1) - studyLeft);
   const card = h('div', { class: 'card' }, h('h2', null, '시간 예산 (07~22시)'), h('div', { class: 'budget' },
-    h('div', null, h('b', null, fmtH(total)), h('span', null, '블록 합계')), h('div', null, h('b', null, fmtH(free)), h('span', null, isToday ? '남는 시간(지금부터)' : '남는 시간')), h('div', null, h('b', null, fmtH(DAY1 - DAY0)), h('span', null, '전체'))));
+    h('div', null, h('b', null, fmtH(total)), h('span', null, studyAll ? '블록·공부 합계' : '블록 합계'), studyAll ? h('span', { class: 'small', style: 'display:block' }, '공부 ' + fmtH(studyAll) + ' 포함') : null), h('div', null, h('b', null, fmtH(free)), h('span', null, isToday ? '남는 시간(지금부터)' : '남는 시간')), h('div', null, h('b', null, fmtH(DAY1 - DAY0)), h('span', null, '전체'))));
   const r = rs.find(x => x.kind === 'score');
   if (r) {
     const sc = scoreStat(r, date), cand = matchActBlocks(r, date).filter(c => { const l = DB.get(c.logId); return !(l && !l.deleted); });
@@ -454,8 +456,7 @@ function viewCheck() {
       const ps = progressStat(r, date); const subs = r.subjects || [];
       if (!ps.isDay) c.append(h('div', { class: 'muted small', style: 'margin-top:6px' }, '오늘은 묵상 쉬는 날이에요'), h('button', { class: 'btn sm', style: 'margin-top:6px', onclick: () => routineSheet(r, date) }, '그래도 기록하기'));
       else if (subs.length) {
-        const sel = h('select', { 'aria-label': '과목' }, subs.map(x => h('option', { value: x.id }, x.name))); sel.value = Sync.ls.get('lastSubj') || subs[0].id; if (!sel.value) sel.value = subs[0].id;
-        c.append(h('div', { style: 'margin-top:8px' }, sel), h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'btn acc grow', onclick: () => { Sync.ls.set('lastSubj', sel.value); addLog(r, date, { sid: sel.value, lessons: 1, minutes: 0 }); toast('묵상 1과 완료 ✓'); } }, '완료 (1과)'), h('button', { class: 'btn grow', onclick: () => routineSheet(r, date) }, '일부만')));
+        c.append(subjectChips(r, date, () => hr));
       } else c.append(h('button', { class: 'btn sm', style: 'margin-top:6px', onclick: () => openRoutineEditor(r) }, '과목 추가하기'));
     }
     if (r.kind === 'weight') {

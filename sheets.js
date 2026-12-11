@@ -83,14 +83,7 @@ function hourChecks(date, hour) {
         const done = mine.filter(l => !l.partial);
         row.append(h('button', { class: 'btn block big' + (done.length ? ' acc' : ''), 'aria-pressed': done.length ? 'true' : 'false', onclick: () => { if (done.length) { mine.forEach(l => logDel(l.id)); toast('취소했어요'); } else { addLog(r, date, { n: 1 }, hour); toast(r.name + ' 완료 ✓'); } } }, done.length ? '✓ 완료 (누르면 취소)' : '완료'));
       } else if (r.kind === 'progress') {
-        const subs = r.subjects || [];
-        if (!subs.length) row.append(h('div', { class: 'muted small' }, '루틴 편집에서 과목을 추가해 주세요'));
-        else {
-          const sel = h('select', { 'aria-label': '과목' }, subs.map(x => h('option', { value: x.id }, x.name))); sel.value = ui['s' + r.id] || Sync.ls.get('lastSubj') || subs[0].id; if (!sel.value) sel.value = subs[0].id; sel.onchange = () => { ui['s' + r.id] = sel.value; };
-          const per = 1; // 한 번 기록 = 1과 (하루 목표 과 수는 perDay)
-          row.append(sel, h('button', { class: 'btn acc block big', style: 'margin-top:6px', onclick: () => { Sync.ls.set('lastSubj', sel.value); addLog(r, date, { sid: sel.value, lessons: per, minutes: 0 }, hour); toast('묵상 ' + per + '과 완료 ✓'); } }, '완료 ' + per + '과'));
-          if (mine.length) row.append(h('div', { class: 'chips', style: 'margin-top:8px' }, mine.map(l => { const sb = subs.find(x => x.id === l.sid); return undo(l, (sb ? sb.name : '과목') + ' ' + (l.lessons || 0) + '과'); })));
-        }
+        row.append(subjectChips(r, date, () => hour));
       } else if (r.kind === 'weight') {
         const w = weightOf(date), inp = h('input', { type: 'number', inputmode: 'decimal', step: '0.1', placeholder: 'kg', value: w && !w.deleted ? String(w.kg) : '', 'aria-label': '체중(kg)', style: 'width:110px' });
         row.append(h('div', { class: 'row', style: 'margin-top:6px' }, inp, h('button', { class: 'btn acc', onclick: () => saveWeight(date, inp.value) }, '저장'), h('span', { class: 'muted small' }, '하루 1번')));
@@ -212,7 +205,20 @@ function openBlockSheet({ date, block, tpl, start, end }) {
 /* ---------- 루틴 빠른 기록 패널 (오늘 화면·체크 화면·루틴 탭에서 공용) ---------- */
 function logList(logs, labelFn) {
   if (!logs.length) return h('div', { class: 'muted small', style: 'margin-top:8px' }, '아직 기록이 없어요');
-  return h('ul', { class: 'lst', style: 'margin-top:8px' }, logs.sort((a, b) => b.ts - a.ts).map(l => h('li', null, h('span', { class: 'grow' }, labelFn(l)), h('button', { class: 'btn sm', 'aria-label': '기록 지우기', onclick: async () => { if (await askConfirm('이 기록을 지울까요?', { ok: '지우기', danger: true })) { logDel(l.id); toast('지웠어요'); } } }, '지우기'))));
+  return h('ul', { class: 'lst', style: 'margin-top:8px' }, logs.sort((a, b) => logHour(a) - logHour(b) || a.ts - b.ts).map(l => h('li', null, h('span', { class: 'grow' }, pad(logHour(l)) + '시 · ' + labelFn(l)), h('button', { class: 'btn sm', 'aria-label': '기록 지우기', onclick: async () => { if (await askConfirm('이 기록을 지울까요?', { ok: '지우기', danger: true })) { logDel(l.id); toast('지웠어요'); } } }, '지우기'))));
+}
+// 진도형: 과목 버튼 한 번 = 그 과목 했음(진행 여부). 한 과목은 ✓, 다시 누르면 취소 확인
+function subjectChips(r, date, hourFn, label) {
+  const subs = r.subjects || [], done = doneSubjIds(r, date);
+  if (!subs.length) return h('div', { class: 'muted small' }, '루틴 편집에서 과목을 추가해 주세요');
+  return h('div', { class: 'chips', style: 'margin:8px 0' }, subs.map(x => {
+    const on = done.has(x.id), lg = on ? logsOf(r.id).filter(l => l.date === date && l.sid === x.id) : [];
+    return h('button', { class: 'chip big' + (on ? ' done' : ''), style: 'flex:1;justify-content:center;min-width:80px', 'aria-pressed': on ? 'true' : 'false', onclick: async () => {
+      if (on) { if (await askConfirm('"' + x.name + '" 기록을 취소할까요?', { ok: '취소하기', danger: true })) { lg.forEach(l => logDel(l.id)); toast('취소했어요'); } return; }
+      const hr = hourFn(); addLog(r, date, { sid: x.id, lessons: 1, minutes: 0 }, hr);
+      toast(x.name + ' · ' + pad(hr != null ? clampHour(hr) : clampHour(new Date().getHours())) + '시 칸에 기록했어요 ✓');
+    } }, (on ? '✓ ' : '') + x.name + (on ? ' ' + lg.map(l => pad(logHour(l)) + '시').join(',') : ''));
+  }));
 }
 function routineSheet(r, date) {
   let unsub; const ui = { aid: null, qty: null, sid: null, n: null };
@@ -225,17 +231,25 @@ function routineSheet(r, date) {
 function barOf(pct) { return h('div', { class: 'bar', role: 'progressbar', 'aria-valuenow': Math.round(pct) }, h('i', { style: 'width:' + Math.max(0, Math.min(100, pct)) + '%' })); }
 function routinePanel(r, date, ui, redraw) {
   const box = h('div');
-  const addLogH = (rr, d, f) => addLog(rr, d, f, d === todayStr() ? undefined : (ui.hour != null ? ui.hour : 12));
-  if (date !== todayStr() && r.kind !== 'weight') {
-    const hs = h('select', { 'aria-label': '몇 시에 했나요' }); for (let x = 7; x <= 21; x++) hs.append(h('option', { value: String(x) }, pad(x) + '시'));
-    hs.value = String(ui.hour != null ? ui.hour : 12); ui.hour = +hs.value; hs.onchange = () => { ui.hour = +hs.value; };
-    box.append(h('label', { class: 'f' }, h('span', null, '몇 시에 했나요? (시간표 칸에 표시돼요)'), hs));
+  const isToday = date === todayStr(), nowH = clampHour(new Date().getHours());
+  const curHour = () => ui.hour != null ? ui.hour : (isToday ? nowH : 12);
+  const addLogH = (rr, d, f, msg) => { const hr = curHour(); addLog(rr, d, f, hr); toast(msg + ' · ' + pad(hr) + '시 칸에 기록했어요'); };
+  if (r.kind !== 'weight') {
+    const pick = (x, text, on, off) => h('button', { class: 'chip' + (on ? ' done' : ''), style: 'flex:none;justify-content:center' + (off ? ';opacity:.35' : ''), disabled: !!off, 'aria-pressed': on ? 'true' : 'false', onclick: () => { ui.hour = x; redraw && redraw(); } }, text);
+    const sel = curHour(), strip = h('div', { style: 'display:flex;gap:6px;overflow-x:auto;padding:2px 0 6px;-webkit-overflow-scrolling:touch' });
+    let selEl = null;
+    for (let x = 7; x <= 21; x++) { const el = pick(x, pad(x) + '시', x === sel, isToday && x > nowH); if (x === sel) selEl = el; strip.append(el); }
+    const quick = isToday ? h('div', { class: 'chips', style: 'margin-bottom:6px' },
+      h('button', { class: 'chip' + (ui.hour == null ? ' done' : ''), onclick: () => { ui.hour = null; redraw && redraw(); } }, '지금 ' + pad(nowH) + '시'),
+      [1, 2].filter(k => nowH - k >= 7).map(k => pick(nowH - k, k + '시간 전', ui.hour === nowH - k))) : null;
+    box.append(h('div', { class: 'f', style: 'margin-bottom:8px' }, h('span', null, '언제 했어요? (시간표 ' + pad(sel) + '시 칸에 기록돼요)'), quick, strip));
+    requestAnimationFrame(() => { if (selEl) strip.scrollLeft = Math.max(0, selEl.offsetLeft - 90); });
   }
   if (r.kind === 'count') {
     const s = countStat(r, date), per = { day: '오늘', week: '이번 주', month: '이번 달' }[r.period];
     box.append(h('div', { class: 'row' }, h('b', { class: 'grow', style: 'font-size:20px' }, per + ' ' + s.done + ' / ' + s.target + '회'), s.ok ? h('span', { class: 'tag' }, '달성 ✓') : null), barOf(s.done / s.target * 100),
-      h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { class: 'btn acc grow', onclick: () => { addLogH(r, date, { n: 1 }); toast('완료로 기록했어요 ✓'); } }, '완료 +1'), h('button', { class: 'btn grow', onclick: () => { addLogH(r, date, { n: 0, partial: true }); toast('일부만으로 기록했어요'); } }, '일부만')),
-      logList(s.logs.filter(l => r.period === 'day' || true), l => (l.partial ? '일부만' : '완료') + ' · ' + l.date.slice(5) + ' ' + new Date(l.ts).toTimeString().slice(0, 5)));
+      h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { class: 'btn acc grow', onclick: () => addLogH(r, date, { n: 1 }, '완료 ✓') }, '완료 +1'), h('button', { class: 'btn grow', onclick: () => addLogH(r, date, { n: 0, partial: true }, '일부만') }, '일부만')),
+      logList(s.logs.filter(l => r.period === 'day' || true), l => (r.name) + ' ' + (l.partial ? '일부만' : '완료')));
   } else if (r.kind === 'score') {
     const s = scoreStat(r, date);
     const acts = r.acts || []; if (!ui.aid || !actOf(r, ui.aid)) ui.aid = acts[0] && acts[0].id;
@@ -249,26 +263,17 @@ function routinePanel(r, date, ui, redraw) {
       const pv = h('span', { class: 'muted small' });
       const upd = () => { ui.qty = qs.get(); pv.textContent = '= ' + fmtNum(ui.qty * act.points) + '점'; }; qs.inp.addEventListener('input', upd); qs.el.addEventListener('click', upd); upd();
       box.append(h('div', { class: 'chips', style: 'margin:10px 0' }, acts.map(a => h('button', { class: 'chip' + (a.id === ui.aid ? ' done' : ''), onclick: () => { ui.aid = a.id; ui.qty = 1; redraw && redraw(); } }, a.name + ' · ' + fmtNum(a.points) + '점/' + a.unit))),
-        h('div', { class: 'row' }, qs.el, h('span', { class: 'muted' }, act.unit), pv), h('button', { class: 'btn acc block', style: 'margin-top:10px', onclick: () => { const q = qs.get(); if (q <= 0) { toast('수량을 입력해 주세요'); return; } addLogH(r, date, { aid: act.id, qty: q, points: q * act.points }); toast(act.name + ' ' + fmtNum(q) + act.unit + ' (+' + fmtNum(q * act.points) + '점) ✓'); } }, '기록하기'));
+        h('div', { class: 'row' }, qs.el, h('span', { class: 'muted' }, act.unit), pv), h('button', { class: 'btn acc block', style: 'margin-top:10px', onclick: () => { const q = qs.get(); if (q <= 0) { toast('수량을 입력해 주세요'); return; } addLogH(r, date, { aid: act.id, qty: q, points: q * act.points }, act.name + ' ' + fmtNum(q) + act.unit + ' (+' + fmtNum(q * act.points) + '점) ✓'); } }, '기록하기'));
     }
     const cand = matchActBlocks(r, date);
     if (cand.length) box.append(h('h2', { style: 'margin-top:14px' }, '오늘 블록에서 점수 가져오기'), h('ul', { class: 'lst' }, cand.map(c => { const lg = DB.get(c.logId), on = lg && !lg.deleted, same = on && lg.qty === c.hours; return h('li', null, h('span', { class: 'grow' }, c.b.title + ' ' + fmtT(c.b.start) + '~' + fmtT(c.b.end) + ' · ' + fmtNum(c.hours) + '시간 = ' + fmtNum(c.points) + '점'), h('button', { class: 'btn sm' + (same ? '' : ' acc'), disabled: same, onclick: () => { DB.put({ id: c.logId, type: 'log', rid: r.id, date, ts: Date.now(), aid: c.a.id, qty: c.hours, points: c.points, blockId: c.b.id }); toast('점수에 반영했어요 ✓'); } }, same ? '반영됨 ✓' : on ? '다시 반영' : '점수 반영')); })));
     box.append(logList(s.logs, l => { const a = actOf(r, l.aid); return (a ? a.name : '활동') + ' ' + fmtNum(l.qty) + (a ? a.unit : '') + ' · +' + fmtNum(l.points) + '점'; }));
   } else if (r.kind === 'progress') {
-    const s = progressStat(r, date); const subs = r.subjects || [];
-    if (!ui.sid || !subs.find(x => x.id === ui.sid)) ui.sid = (subs[0] || {}).id;
-    if (ui.n == null) ui.n = 1;
-    box.append(h('div', { class: 'row' }, h('b', { class: 'grow', style: 'font-size:20px' }, s.isDay ? '오늘 ' + s.todayLessons + ' / ' + s.perDay + '과' : '오늘은 쉬는 날'), s.isDay && s.ok ? h('span', { class: 'tag' }, '달성 ✓') : null));
-    if (!subs.length) box.append(h('div', { class: 'muted' }, '과목이 없어요. 루틴 편집에서 과목을 추가해 주세요.'));
-    else {
-      const sel = h('select', { 'aria-label': '과목', onchange: e => { ui.sid = e.target.value; } }, subs.map(x => h('option', { value: x.id }, x.name))); sel.value = ui.sid;
-      const ns = stepper(ui.n, { step: 1, min: 1, label: '완료한 과 수' }); ns.inp.addEventListener('input', () => { ui.n = ns.get(); }); ns.el.addEventListener('click', () => { ui.n = ns.get(); });
-      const mins = h('input', { type: 'number', inputmode: 'numeric', min: '0', placeholder: '소요 시간(분)', 'aria-label': '소요 시간(분)' });
-      box.append(h('div', { style: 'margin:10px 0 6px' }, h('label', { class: 'f' }, h('span', null, '과목'), sel), h('div', { class: 'row' }, h('label', { class: 'f grow', style: 'margin:0' }, h('span', null, '완료한 과'), ns.el), h('label', { class: 'f grow', style: 'margin:0' }, h('span', null, '걸린 시간(분)'), mins))),
-        h('button', { class: 'btn acc block', onclick: () => { const q = ns.get(); if (q <= 0) { toast('과 수를 입력해 주세요'); return; } addLogH(r, date, { sid: sel.value, lessons: q, minutes: parseFloat(mins.value) || 0 }); toast('묵상 ' + q + '과 기록했어요 ✓'); } }, '기록하기'));
-    }
+    const s = progressStat(r, date), doneIds = doneSubjIds(r, date);
+    box.append(h('div', { class: 'row' }, h('b', { class: 'grow', style: 'font-size:20px' }, s.isDay ? (doneIds.size ? doneIds.size + '개 했어요' : '아직 안 했어요') : '오늘은 쉬는 날'), s.isDay && s.ok ? h('span', { class: 'tag' }, '달성 ✓') : null),
+      h('div', { class: 'muted small', style: 'margin-top:4px' }, '한 과목 누르면 그 과목 했다고 기록돼요'), subjectChips(r, date, curHour));
     box.append(h('h2', { style: 'margin-top:14px' }, '과목별 진도'), progressBars(s));
-    box.append(logList(s.logs, l => { const sb = subs.find(x => x.id === l.sid); return (sb ? sb.name : '과목') + ' ' + l.lessons + '과' + (l.minutes ? ' · ' + l.minutes + '분' : ''); }));
+    box.append(logList(s.logs, l => { const sb = (r.subjects || []).find(x => x.id === l.sid); return (sb ? sb.name : '과목'); }));
   } else if (r.kind === 'weight') {
     const w = weightOf(date), cur = w && !w.deleted ? w.kg : '';
     const inp = h('input', { type: 'number', inputmode: 'decimal', step: '0.1', min: '20', max: '300', placeholder: '예: 72.4', value: String(cur), 'aria-label': '체중(kg)' });
@@ -293,7 +298,7 @@ function openRoutineEditor(r, kind) {
   const d = r ? JSON.parse(JSON.stringify(r)) : { id: 'routine:' + uid(), type: 'routine', kind: k, name: '', emoji: { count: '🙏', score: '💪', progress: '📖', weight: '⚖️' }[k], order: Date.now() };
   if (k === 'count') { d.period = d.period || 'day'; d.target = d.target || 1; }
   if (k === 'score') { d.target = d.target || 10; d.minSets = d.minSets != null ? d.minSets : 0; d.setMin = d.setMin || 10; d.acts = d.acts || []; }
-  if (k === 'progress') { d.days = d.days || [1, 5, 6]; d.perDay = d.perDay || 3; d.subjects = d.subjects || []; }
+  if (k === 'progress') { d.days = d.days || [1, 5, 6]; d.perDay = d.perDay || 3; d.subMin = d.subMin || 60; d.subjects = d.subjects || []; }
   const nameIn = h('input', { type: 'text', maxlength: '20', value: d.name, placeholder: '루틴 이름 (예: 독서)', 'aria-label': '루틴 이름' });
   const emoIn = h('input', { type: 'text', maxlength: '4', value: d.emoji || '', 'aria-label': '아이콘(이모지)', style: 'width:72px;text-align:center' });
   let dcs = null;
@@ -315,8 +320,9 @@ function openRoutineEditor(r, kind) {
     if (k === 'progress') {
       dcs = dayChips(d.days);
       const pd = stepper(d.perDay, { min: 1, label: '하루 과 수' }); pd.inp.addEventListener('input', () => { d.perDay = pd.get(); }); pd.el.addEventListener('click', () => { d.perDay = pd.get(); });
+      const sm = stepper(d.subMin, { step: 10, min: 10, max: 240, label: '과목당 시간(분)' }); sm.inp.addEventListener('input', () => { d.subMin = sm.get(); }); sm.el.addEventListener('click', () => { d.subMin = sm.get(); });
       const list = h('div'); const draw = () => list.replaceChildren(...d.subjects.map((s, i) => subjRow(s, () => { d.subjects.splice(i, 1); draw(); })));
-      api.body.append(h('div', { class: 'muted small', style: 'margin-bottom:4px' }, '하는 요일'), dcs.el, h('div', { class: 'muted small', style: 'margin:12px 0 4px' }, '하는 날 하루 목표 (과)'), pd.el,
+      api.body.append(h('div', { class: 'muted small', style: 'margin-bottom:4px' }, '하는 요일'), dcs.el, h('div', { class: 'muted small', style: 'margin:12px 0 4px' }, '하는 날 하루 목표 (과)'), pd.el, h('div', { class: 'muted small', style: 'margin:12px 0 4px' }, '과목당 시간(분) — 시간 예산에 공부 시간으로 들어가요'), sm.el,
         h('h2', { style: 'margin-top:14px' }, '과목 · 전체 분량(과 수)'), list, h('button', { class: 'btn sm', onclick: () => { d.subjects.push({ id: 's' + uid(), name: '', total: null }); draw(); } }, '+ 과목 추가'));
       draw();
     }
