@@ -1,6 +1,6 @@
 'use strict';
 /* 공통 도구 + 데이터 계산(모델) + 시트/알림 UI 부품 */
-const BUILD = 'v2026.12.10g';
+const BUILD = 'v2026.12.11a';
 const DAY0 = 7 * 60, DAY1 = 22 * 60, HH = 64;
 const DOW = ['일', '월', '화', '수', '목', '금', '토'];
 
@@ -226,14 +226,29 @@ function hourBadge(date, hours) {
 function weightChart(date) {
   const from = addDays(date, -29), pts = [];
   for (let i = 0; i < 30; i++) { const d = addDays(from, i), w = weightOf(d); if (w && !w.deleted && w.kg) pts.push({ i, kg: w.kg, d }); }
-  const W = 320, Hh = 110, pl = 30, pr = 8, pt = 10, pb = 18;
-  const svg = svgEl('svg', { viewBox: `0 0 ${W} ${Hh}`, class: 'chart', role: 'img', 'aria-label': '최근 30일 체중 추이' });
-  if (pts.length < 1) { const t = svgEl('text', { x: W / 2, y: Hh / 2, 'text-anchor': 'middle', fill: 'var(--ink2)', 'font-size': 12 }); t.textContent = '기록이 쌓이면 추이가 그려져요'; svg.append(t); return svg; }
+  // 30일을 하루 한 칸으로 이어 그림: 아래 날짜 줄(기록한 날 ●, 빠진 날 ○ — 누르면 그 날 체중 입력), 빠진 날을 건너는 선은 점선
+  const W = 320, Hh = 136, pl = 30, pr = 10, pt = 14, pb = 40, rowY = Hh - 26;
+  const svg = svgEl('svg', { viewBox: `0 0 ${W} ${Hh}`, class: 'chart', role: 'img', 'aria-label': '최근 30일 체중 추이 (날짜별)' });
+  const X = i => pl + (W - pl - pr) * i / 29;
+  const wr = items('routine').find(r => r.kind === 'weight' && !r.deleted);
+  const has = new Set(pts.map(p => p.i));
+  for (let i = 0; i < 30; i++) {
+    const d = addDays(from, i), on = has.has(i), future = d > todayStr();
+    const c = svgEl('circle', { cx: X(i), cy: rowY, r: on ? 3 : 2.6, fill: on ? 'var(--acc)' : 'none', stroke: on ? 'none' : 'var(--ink2)', 'stroke-width': 1, opacity: future ? .3 : on ? 1 : .55 });
+    svg.append(c);
+    if (!on && !future && wr && typeof routineSheet === 'function') { // 빠진 날 → 누르면 그 날 체중 입력 (손가락 크기 터치 영역)
+      const hit = svgEl('rect', { x: X(i) - 5.5, y: rowY - 12, width: 11, height: 24, fill: 'transparent', style: 'cursor:pointer' });
+      const tt = svgEl('title', {}); tt.textContent = d.slice(5).replace('-', '/') + ' 체중 입력'; hit.append(tt);
+      hit.addEventListener('click', () => routineSheet(wr, d)); svg.append(hit);
+    }
+  }
+  [0, 7, 14, 21, 29].forEach(i => { const d = addDays(from, i), t = svgEl('text', { x: X(i), y: Hh - 6, 'text-anchor': i === 0 ? 'start' : i === 29 ? 'end' : 'middle', fill: 'var(--ink2)', 'font-size': 10 }); t.textContent = d.slice(5).replace('-', '/'); svg.append(t); });
+  if (pts.length < 1) { const t = svgEl('text', { x: W / 2, y: (pt + rowY) / 2, 'text-anchor': 'middle', fill: 'var(--ink2)', 'font-size': 12 }); t.textContent = '기록이 쌓이면 추이가 그려져요'; svg.append(t); return svg; }
   let mn = Math.min(...pts.map(p => p.kg)), mx = Math.max(...pts.map(p => p.kg)); if (mx - mn < 1) { mn -= .5; mx += .5; } const padv = (mx - mn) * .15; mn -= padv; mx += padv;
-  const X = i => pl + (W - pl - pr) * i / 29, Y = k => pt + (Hh - pt - pb) * (1 - (k - mn) / (mx - mn));
+  const Y = k => pt + (rowY - 16 - pt) * (1 - (k - mn) / (mx - mn));
   [mn + padv, mx - padv].forEach(v => { const l = svgEl('line', { x1: pl, x2: W - pr, y1: Y(v), y2: Y(v), stroke: 'var(--line)', 'stroke-width': 1 }); svg.append(l); const t = svgEl('text', { x: pl - 4, y: Y(v) + 4, 'text-anchor': 'end', fill: 'var(--ink2)', 'font-size': 10 }); t.textContent = round1(v); svg.append(t); });
-  svg.append(svgEl('polyline', { points: pts.map(p => X(p.i) + ',' + Y(p.kg)).join(' '), fill: 'none', stroke: 'var(--acc)', 'stroke-width': 2.5, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+  for (let k = 1; k < pts.length; k++) { const a = pts[k - 1], b = pts[k], gap = b.i - a.i > 1; svg.append(svgEl('line', { x1: X(a.i), y1: Y(a.kg), x2: X(b.i), y2: Y(b.kg), stroke: 'var(--acc)', 'stroke-width': gap ? 1.5 : 2.5, ...(gap ? { 'stroke-dasharray': '3 4' } : {}), 'stroke-linecap': 'round', opacity: gap ? .6 : 1 })); }
   pts.forEach(p => svg.append(svgEl('circle', { cx: X(p.i), cy: Y(p.kg), r: 3.5, fill: 'var(--acc)' })));
-  [[0, from], [29, date]].forEach(([i, d]) => { const t = svgEl('text', { x: X(i), y: Hh - 3, 'text-anchor': i ? 'end' : 'start', fill: 'var(--ink2)', 'font-size': 10 }); t.textContent = d.slice(5).replace('-', '/'); svg.append(t); });
+  const last = pts[pts.length - 1], lt = svgEl('text', { x: last.i > 25 ? X(last.i) - 8 : X(last.i), y: last.i > 25 ? Y(last.kg) + 4 : Y(last.kg) - 8, 'text-anchor': last.i > 25 ? 'end' : 'middle', fill: 'var(--ink)', 'font-size': 10, 'font-weight': 700 }); lt.textContent = last.kg; svg.append(lt);
   return svg;
 }
