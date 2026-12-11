@@ -455,7 +455,7 @@ function viewCheck() {
       if (!ps.isDay) c.append(h('div', { class: 'muted small', style: 'margin-top:6px' }, '오늘은 묵상 쉬는 날이에요'), h('button', { class: 'btn sm', style: 'margin-top:6px', onclick: () => routineSheet(r, date) }, '그래도 기록하기'));
       else if (subs.length) {
         const sel = h('select', { 'aria-label': '과목' }, subs.map(x => h('option', { value: x.id }, x.name))); sel.value = Sync.ls.get('lastSubj') || subs[0].id; if (!sel.value) sel.value = subs[0].id;
-        c.append(h('div', { style: 'margin-top:8px' }, sel), h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'btn acc grow', onclick: () => { Sync.ls.set('lastSubj', sel.value); addLog(r, date, { sid: sel.value, lessons: ps.perDay, minutes: 0 }); toast('묵상 ' + ps.perDay + '과 완료 ✓'); } }, '완료 (' + ps.perDay + '과)'), h('button', { class: 'btn grow', onclick: () => routineSheet(r, date) }, '일부만')));
+        c.append(h('div', { style: 'margin-top:8px' }, sel), h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'btn acc grow', onclick: () => { Sync.ls.set('lastSubj', sel.value); addLog(r, date, { sid: sel.value, lessons: 1, minutes: 0 }); toast('묵상 1과 완료 ✓'); } }, '완료 (1과)'), h('button', { class: 'btn grow', onclick: () => routineSheet(r, date) }, '일부만')));
       } else c.append(h('button', { class: 'btn sm', style: 'margin-top:6px', onclick: () => openRoutineEditor(r) }, '과목 추가하기'));
     }
     if (r.kind === 'weight') {

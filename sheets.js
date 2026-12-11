@@ -87,7 +87,7 @@ function hourChecks(date, hour) {
         if (!subs.length) row.append(h('div', { class: 'muted small' }, '루틴 편집에서 과목을 추가해 주세요'));
         else {
           const sel = h('select', { 'aria-label': '과목' }, subs.map(x => h('option', { value: x.id }, x.name))); sel.value = ui['s' + r.id] || Sync.ls.get('lastSubj') || subs[0].id; if (!sel.value) sel.value = subs[0].id; sel.onchange = () => { ui['s' + r.id] = sel.value; };
-          const per = r.perDay || 3;
+          const per = 1; // 한 번 기록 = 1과 (하루 목표 과 수는 perDay)
           row.append(sel, h('button', { class: 'btn acc block big', style: 'margin-top:6px', onclick: () => { Sync.ls.set('lastSubj', sel.value); addLog(r, date, { sid: sel.value, lessons: per, minutes: 0 }, hour); toast('묵상 ' + per + '과 완료 ✓'); } }, '완료 ' + per + '과'));
           if (mine.length) row.append(h('div', { class: 'chips', style: 'margin-top:8px' }, mine.map(l => { const sb = subs.find(x => x.id === l.sid); return undo(l, (sb ? sb.name : '과목') + ' ' + (l.lessons || 0) + '과'); })));
         }
@@ -257,7 +257,7 @@ function routinePanel(r, date, ui, redraw) {
   } else if (r.kind === 'progress') {
     const s = progressStat(r, date); const subs = r.subjects || [];
     if (!ui.sid || !subs.find(x => x.id === ui.sid)) ui.sid = (subs[0] || {}).id;
-    if (ui.n == null) ui.n = r.perDay || 3;
+    if (ui.n == null) ui.n = 1;
     box.append(h('div', { class: 'row' }, h('b', { class: 'grow', style: 'font-size:20px' }, s.isDay ? '오늘 ' + s.todayLessons + ' / ' + s.perDay + '과' : '오늘은 쉬는 날'), s.isDay && s.ok ? h('span', { class: 'tag' }, '달성 ✓') : null));
     if (!subs.length) box.append(h('div', { class: 'muted' }, '과목이 없어요. 루틴 편집에서 과목을 추가해 주세요.'));
     else {
